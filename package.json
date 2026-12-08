@@ -1,0 +1,17 @@
+{
+  "name": "skillnavix",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SkillnaviX Phase 1 MVP - Study and career navigation platform for engineering students",
+  "scripts": {
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build:client": "npm --prefix client run build",
+    "test:server": "npm --prefix server test",
+    "seed": "npm --prefix server run seed"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "pg": "^8.23.1"
+  }
+}

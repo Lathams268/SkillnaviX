@@ -1,0 +1,34 @@
+import rateLimit from 'express-rate-limit';
+
+export function createRateLimiters(overrides = {}) {
+  const loginMax = overrides.loginMax ?? Number(process.env.RATE_LIMIT_LOGIN_MAX || 20);
+  const otpMax = overrides.otpMax ?? Number(process.env.RATE_LIMIT_OTP_MAX || 15);
+  const windowMs = overrides.windowMs ?? 15 * 60 * 1000;
+
+  const makeLimiter = (max, code, message) =>
+    rateLimit({
+      windowMs,
+      max,
+      standardHeaders: true,
+      legacyHeaders: false,
+      handler: (_req, res) => {
+        res.status(429).json({
+          error: code,
+          message
+        });
+      }
+    });
+
+  return {
+    loginLimiter: makeLimiter(
+      loginMax,
+      'RATE_LIMIT_EXCEEDED',
+      'Too many sign-in requests from this client. Please wait before trying again.'
+    ),
+    otpLimiter: makeLimiter(
+      otpMax,
+      'OTP_RATE_LIMIT_EXCEEDED',
+      'Too many OTP requests. Please wait before requesting or verifying another code.'
+    )
+  };
+}
