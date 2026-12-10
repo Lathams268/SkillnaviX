@@ -8,8 +8,10 @@ import {
 } from '../services/roadmapService.js';
 
 const selectSubjectSchema = z.object({
-  subjectId: z.string().uuid('Invalid subjectId')
+  subjectId: z.coerce.number().int().positive('Invalid subjectId')
 });
+
+const idParamSchema = z.coerce.number().int().positive();
 
 export function createSubjectsRouter() {
   const router = express.Router();
@@ -19,20 +21,20 @@ export function createSubjectsRouter() {
     try {
       const resSubjects = await query(
         `SELECT
-           s.id,
-           s.slug,
-           s.name,
-           s.category,
-           s.description,
-           s.icon,
-           s.display_order,
+           d.id,
+           d.slug,
+           d.name,
+           d.category,
+           d.description,
+           d.icon,
+           d.display_order,
            COUNT(DISTINCT c.id)::int AS chapter_count,
            COUNT(DISTINCT l.id)::int AS level_count
-         FROM subjects s
-         LEFT JOIN levels l ON l.subject_id = s.id
-         LEFT JOIN chapters c ON c.subject_id = s.id
-         GROUP BY s.id
-         ORDER BY s.display_order ASC`
+         FROM domains d
+         LEFT JOIN levels l ON l.domain_id = d.id
+         LEFT JOIN chapters c ON c.domain_id = d.id
+         GROUP BY d.id
+         ORDER BY d.display_order ASC, d.id ASC`
       );
 
       return res.json({
@@ -66,7 +68,7 @@ export function createSubjectsRouter() {
       }
 
       const { subjectId } = parsed.data;
-      const subjectCheck = await query('SELECT id, name, slug FROM subjects WHERE id = $1', [subjectId]);
+      const subjectCheck = await query('SELECT id, name, slug FROM domains WHERE id = $1', [subjectId]);
       if (subjectCheck.rows.length === 0) {
         return res.status(404).json({
           error: 'SUBJECT_NOT_FOUND',
@@ -75,7 +77,7 @@ export function createSubjectsRouter() {
       }
 
       await query(
-        'UPDATE users SET selected_subject_id = $1, updated_at = NOW() WHERE id = $2',
+        'UPDATE users SET domain_id = $1, updated_at = NOW() WHERE id = $2',
         [subjectId, req.user.id]
       );
 
@@ -95,13 +97,21 @@ export function createSubjectsRouter() {
   // Get roadmap for selected (or requested) subject
   router.get('/roadmap', requireAuth, async (req, res, next) => {
     try {
-      const subjectId = req.query.subjectId || req.user.selectedSubjectId;
-      if (!subjectId) {
+      const rawSubjectId = req.query.subjectId || req.user.selectedSubjectId;
+      if (!rawSubjectId) {
         return res.status(400).json({
           error: 'NO_SUBJECT_SELECTED',
           message: 'Please select a domain or core subject first.'
         });
       }
+      const parsedSubject = idParamSchema.safeParse(rawSubjectId);
+      if (!parsedSubject.success) {
+        return res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: 'Invalid subjectId.'
+        });
+      }
+      const subjectId = parsedSubject.data;
 
       const roadmap = await buildRoadmapForUser(req.user.id, subjectId);
       if (!roadmap) {
@@ -120,17 +130,24 @@ export function createSubjectsRouter() {
   // Get learn content (YouTube references & notes) for an unlocked chapter
   router.get('/chapters/:chapterId', requireAuth, async (req, res, next) => {
     try {
-      const { chapterId } = req.params;
+      const parsedChapter = idParamSchema.safeParse(req.params.chapterId);
+      if (!parsedChapter.success) {
+        return res.status(404).json({
+          error: 'CHAPTER_NOT_FOUND',
+          message: 'Chapter not found.'
+        });
+      }
+      const chapterId = parsedChapter.data;
       const chRes = await query(
         `SELECT
            c.*,
            l.name AS level_name,
            l.level_order,
-           s.name AS subject_name,
-           s.slug AS subject_slug
+           d.name AS subject_name,
+           d.slug AS subject_slug
          FROM chapters c
          JOIN levels l ON l.id = c.level_id
-         JOIN subjects s ON s.id = c.subject_id
+         JOIN domains d ON d.id = c.domain_id
          WHERE c.id = $1`,
         [chapterId]
       );
@@ -143,7 +160,7 @@ export function createSubjectsRouter() {
       }
 
       const ch = chRes.rows[0];
-      await ensureSubjectProgressInitialized(req.user.id, ch.subject_id);
+      await ensureSubjectProgressInitialized(req.user.id, ch.domain_id);
 
       const progRes = await query(
         `SELECT is_unlocked, is_passed, best_score, attempts_used
@@ -178,7 +195,7 @@ export function createSubjectsRouter() {
       return res.json({
         chapter: {
           id: ch.id,
-          subjectId: ch.subject_id,
+          subjectId: ch.domain_id,
           subjectName: ch.subject_name,
           subjectSlug: ch.subject_slug,
           levelId: ch.level_id,

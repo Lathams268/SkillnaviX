@@ -1,6 +1,14 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
-dotenv.config();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_ENV_PATH = path.resolve(__dirname, '../../../.env');
+const SERVER_ENV_PATH = path.resolve(__dirname, '../../.env');
+
+// Load project root .env first (DATABASE_URL, etc.), then optional server/.env overrides
+dotenv.config({ path: ROOT_ENV_PATH });
+dotenv.config({ path: SERVER_ENV_PATH });
 
 export const config = {
   port: Number(process.env.PORT || 4000),

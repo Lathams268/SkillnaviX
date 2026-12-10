@@ -18,6 +18,8 @@ export const SECURITY_POLICY = {
   screenshotBlockingFlag: true
 };
 
+const idParamSchema = z.coerce.number().int().positive();
+
 const proctoringEventSchema = z.object({
   eventType: z.enum([
     'tab_switch',
@@ -65,7 +67,7 @@ async function buildAttemptResultPayload(attemptRow, db = { query }) {
     const qRes = await db.query(
       `SELECT id, topic, prompt, options, correct_option_index, explanation
        FROM questions
-       WHERE id = ANY($1::uuid[])`,
+       WHERE id = ANY($1::int[])`,
       [questionIds]
     );
     questionsById = new Map(qRes.rows.map((q) => [q.id, q]));
@@ -95,7 +97,7 @@ async function buildAttemptResultPayload(attemptRow, db = { query }) {
     attempt: {
       id: attemptRow.id,
       testType: attemptRow.test_type,
-      subjectId: attemptRow.subject_id,
+      subjectId: attemptRow.domain_id,
       chapterId: attemptRow.chapter_id,
       topic: attemptRow.topic,
       totalQuestions: attemptRow.total_questions,
@@ -126,7 +128,7 @@ export function createTestsRouter() {
         `SELECT
            t.id,
            t.test_type,
-           t.subject_id,
+           t.domain_id AS subject_id,
            t.chapter_id,
            t.topic,
            t.total_questions,
@@ -140,10 +142,10 @@ export function createTestsRouter() {
            t.tab_switch_count,
            t.screenshot_blocking_enabled,
            c.title AS chapter_title,
-           s.name AS subject_name
+           d.name AS subject_name
          FROM test_attempts t
          LEFT JOIN chapters c ON c.id = t.chapter_id
-         LEFT JOIN subjects s ON s.id = t.subject_id
+         LEFT JOIN domains d ON d.id = t.domain_id
          WHERE t.user_id = $1
          ORDER BY t.attempt_date DESC
          LIMIT 100`,
@@ -179,7 +181,11 @@ export function createTestsRouter() {
   // Start a chapter test gate
   router.post('/chapters/:chapterId/start', requireAuth, async (req, res, next) => {
     try {
-      const { chapterId } = req.params;
+      const parsedChapter = idParamSchema.safeParse(req.params.chapterId);
+      if (!parsedChapter.success) {
+        return res.status(404).json({ error: 'CHAPTER_NOT_FOUND', message: 'Chapter not found.' });
+      }
+      const chapterId = parsedChapter.data;
       const result = await withTransaction(async (tx) => {
         await expireStaleAttempts(req.user.id, tx);
 
@@ -212,7 +218,7 @@ export function createTestsRouter() {
         }
         const chapter = chRes.rows[0];
 
-        await ensureSubjectProgressInitialized(req.user.id, chapter.subject_id, tx);
+        await ensureSubjectProgressInitialized(req.user.id, chapter.domain_id, tx);
 
         const progRes = await tx.query(
           `SELECT is_unlocked, is_passed, attempts_used
@@ -268,7 +274,7 @@ export function createTestsRouter() {
 
         const attemptRes = await tx.query(
           `INSERT INTO test_attempts (
-             user_id, test_type, subject_id, chapter_id, topic,
+             user_id, test_type, domain_id, chapter_id, topic,
              question_ids, total_questions, pass_mark, status,
              time_limit_seconds, expires_at, screenshot_blocking_enabled
            )
@@ -276,7 +282,7 @@ export function createTestsRouter() {
            RETURNING *`,
           [
             req.user.id,
-            chapter.subject_id,
+            chapter.domain_id,
             chapter.id,
             chapter.topic,
             JSON.stringify(questionIds),
@@ -332,13 +338,18 @@ export function createTestsRouter() {
   // Start Maths Aptitude test (after all levels are completed)
   router.post('/aptitude/start', requireAuth, async (req, res, next) => {
     try {
-      const subjectId = req.body?.subjectId || req.user.selectedSubjectId;
-      if (!subjectId) {
+      const rawSubjectId = req.body?.subjectId || req.user.selectedSubjectId;
+      if (!rawSubjectId) {
         return res.status(400).json({
           error: 'NO_SUBJECT_SELECTED',
           message: 'Please select a subject and complete all levels before taking the Maths Aptitude test.'
         });
       }
+      const parsedSubject = idParamSchema.safeParse(rawSubjectId);
+      if (!parsedSubject.success) {
+        return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid subjectId.' });
+      }
+      const subjectId = parsedSubject.data;
 
       const roadmap = await buildRoadmapForUser(req.user.id, subjectId);
       if (!roadmap) {
@@ -393,7 +404,7 @@ export function createTestsRouter() {
 
         const attemptRes = await tx.query(
           `INSERT INTO test_attempts (
-             user_id, test_type, subject_id, chapter_id, topic,
+             user_id, test_type, domain_id, chapter_id, topic,
              question_ids, total_questions, pass_mark, status,
              time_limit_seconds, expires_at, screenshot_blocking_enabled
            )
@@ -417,7 +428,7 @@ export function createTestsRouter() {
             attempt: {
               id: attempt.id,
               testType: attempt.test_type,
-              subjectId: attempt.subject_id,
+              subjectId: attempt.domain_id,
               topic: attempt.topic,
               totalQuestions: attempt.total_questions,
               passMark: attempt.pass_mark,
@@ -444,7 +455,11 @@ export function createTestsRouter() {
   // Resume an in-progress attempt (enforces single active session cleanly across page reloads)
   router.get('/:attemptId/active', requireAuth, async (req, res, next) => {
     try {
-      const { attemptId } = req.params;
+      const parsedAttempt = idParamSchema.safeParse(req.params.attemptId);
+      if (!parsedAttempt.success) {
+        return res.status(404).json({ error: 'ATTEMPT_NOT_FOUND', message: 'Test attempt not found.' });
+      }
+      const attemptId = parsedAttempt.data;
       await expireStaleAttempts(req.user.id);
 
       const resAttempt = await query(
@@ -473,7 +488,7 @@ export function createTestsRouter() {
       const qRes = await query(
         `SELECT id, topic, prompt, options
          FROM questions
-         WHERE id = ANY($1::uuid[])`,
+         WHERE id = ANY($1::int[])`,
         [questionIds]
       );
       const qMap = new Map(qRes.rows.map((q) => [q.id, q]));
@@ -514,7 +529,11 @@ export function createTestsRouter() {
         });
       }
 
-      const { attemptId } = req.params;
+      const parsedAttempt = idParamSchema.safeParse(req.params.attemptId);
+      if (!parsedAttempt.success) {
+        return res.status(404).json({ error: 'ACTIVE_ATTEMPT_NOT_FOUND', message: 'Active test attempt not found.' });
+      }
+      const attemptId = parsedAttempt.data;
       const { eventType, details } = parsed.data;
       const isFocusViolation = eventType === 'tab_switch' || eventType === 'window_blur';
 
@@ -563,7 +582,11 @@ export function createTestsRouter() {
         });
       }
 
-      const { attemptId } = req.params;
+      const parsedAttempt = idParamSchema.safeParse(req.params.attemptId);
+      if (!parsedAttempt.success) {
+        return res.status(404).json({ error: 'ATTEMPT_NOT_FOUND', message: 'Test attempt not found.' });
+      }
+      const attemptId = parsedAttempt.data;
       const { answers, timedOut } = parsed.data;
 
       const outcome = await withTransaction(async (tx) => {
@@ -590,7 +613,7 @@ export function createTestsRouter() {
         const qRes = await tx.query(
           `SELECT id, correct_option_index
            FROM questions
-           WHERE id = ANY($1::uuid[])`,
+           WHERE id = ANY($1::int[])`,
           [questionIds]
         );
         const answerKey = new Map(qRes.rows.map((q) => [q.id, q.correct_option_index]));
@@ -666,7 +689,11 @@ export function createTestsRouter() {
   // Get saved result for a completed attempt
   router.get('/:attemptId/result', requireAuth, async (req, res, next) => {
     try {
-      const { attemptId } = req.params;
+      const parsedAttempt = idParamSchema.safeParse(req.params.attemptId);
+      if (!parsedAttempt.success) {
+        return res.status(404).json({ error: 'ATTEMPT_NOT_FOUND', message: 'Test attempt not found.' });
+      }
+      const attemptId = parsedAttempt.data;
       const resAttempt = await query(
         `SELECT * FROM test_attempts WHERE id = $1 AND user_id = $2`,
         [attemptId, req.user.id]

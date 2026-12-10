@@ -4,7 +4,7 @@ export async function getOrderedSubjectChapters(subjectId, db = { query }) {
   const res = await db.query(
     `SELECT
        c.id,
-       c.subject_id,
+       c.domain_id AS subject_id,
        c.level_id,
        l.name AS level_name,
        l.level_order,
@@ -20,7 +20,7 @@ export async function getOrderedSubjectChapters(subjectId, db = { query }) {
        c.max_attempts
      FROM chapters c
      JOIN levels l ON l.id = c.level_id
-     WHERE c.subject_id = $1
+     WHERE c.domain_id = $1
      ORDER BY l.level_order ASC, c.chapter_order ASC`,
     [subjectId]
   );
@@ -46,7 +46,7 @@ export async function ensureSubjectProgressInitialized(userId, subjectId, db = {
 }
 
 export async function buildRoadmapForUser(userId, subjectId) {
-  const subjectRes = await query('SELECT * FROM subjects WHERE id = $1', [subjectId]);
+  const subjectRes = await query('SELECT * FROM domains WHERE id = $1', [subjectId]);
   if (subjectRes.rows.length === 0) {
     return null;
   }
@@ -57,7 +57,7 @@ export async function buildRoadmapForUser(userId, subjectId) {
   const levelsRes = await query(
     `SELECT id, name, level_order, description
      FROM levels
-     WHERE subject_id = $1
+     WHERE domain_id = $1
      ORDER BY level_order ASC`,
     [subjectId]
   );
@@ -85,7 +85,7 @@ export async function buildRoadmapForUser(userId, subjectId) {
      JOIN levels l ON l.id = c.level_id
      LEFT JOIN user_chapter_progress p
        ON p.chapter_id = c.id AND p.user_id = $1
-     WHERE c.subject_id = $2
+     WHERE c.domain_id = $2
      ORDER BY l.level_order ASC, c.chapter_order ASC`,
     [userId, subjectId]
   );
@@ -175,7 +175,7 @@ export async function buildRoadmapForUser(userId, subjectId) {
 
 export async function unlockNextChapterAfterPass(userId, passedChapterId, db = { query }) {
   const currentRes = await db.query(
-    `SELECT c.subject_id, l.level_order, c.chapter_order
+    `SELECT c.domain_id AS subject_id, l.level_order, c.chapter_order
      FROM chapters c
      JOIN levels l ON l.id = c.level_id
      WHERE c.id = $1`,
@@ -211,7 +211,7 @@ export async function unlockNextChapterAfterPass(userId, passedChapterId, db = {
     `SELECT COUNT(*)::int AS passed_count
      FROM user_chapter_progress p
      JOIN chapters c ON c.id = p.chapter_id
-     WHERE p.user_id = $1 AND c.subject_id = $2 AND p.is_passed = TRUE`,
+     WHERE p.user_id = $1 AND c.domain_id = $2 AND p.is_passed = TRUE`,
     [userId, subjectId]
   );
 

@@ -30,7 +30,7 @@ export async function requireAuth(req, res, next) {
     }
 
     const result = await query(
-      `SELECT id, full_name, email, mobile, auid, is_verified, active_session_id, selected_subject_id, created_at
+      `SELECT id, name, email, mobile, auid, role, email_verified, active_session_id, domain_id, created_at
        FROM users
        WHERE id = $1`,
       [payload.sub]
@@ -44,7 +44,7 @@ export async function requireAuth(req, res, next) {
     }
 
     const user = result.rows[0];
-    if (!user.is_verified) {
+    if (!user.email_verified) {
       return res.status(403).json({
         error: 'ACCOUNT_NOT_VERIFIED',
         message: 'Please verify your OTP before accessing SkillnaviX.'
@@ -61,12 +61,13 @@ export async function requireAuth(req, res, next) {
 
     req.user = {
       id: user.id,
-      fullName: user.full_name,
+      fullName: user.name,
       email: user.email,
       mobile: user.mobile,
       auid: user.auid,
-      isVerified: user.is_verified,
-      selectedSubjectId: user.selected_subject_id,
+      role: user.role,
+      isVerified: user.email_verified,
+      selectedSubjectId: user.domain_id,
       sessionId: user.active_session_id
     };
     return next();

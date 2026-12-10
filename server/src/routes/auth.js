@@ -27,12 +27,13 @@ function formatZodError(err) {
 function sanitizeUser(row) {
   return {
     id: row.id,
-    fullName: row.full_name,
+    fullName: row.name,
     email: row.email,
     mobile: row.mobile,
     auid: row.auid,
-    isVerified: row.is_verified,
-    selectedSubjectId: row.selected_subject_id
+    role: row.role,
+    isVerified: row.email_verified,
+    selectedSubjectId: row.domain_id
   };
 }
 
@@ -79,7 +80,7 @@ async function issueOtp(user, channel, purpose) {
   }
 
   await query(
-    `UPDATE otp_verifications
+    `UPDATE otp_codes
      SET consumed_at = NOW()
      WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL`,
     [user.id, purpose]
@@ -90,7 +91,7 @@ async function issueOtp(user, channel, purpose) {
   const expiresAt = new Date(Date.now() + config.otpTtlMinutes * 60 * 1000);
 
   await query(
-    `INSERT INTO otp_verifications (user_id, channel, target, purpose, code_hash, max_attempts, expires_at)
+    `INSERT INTO otp_codes (user_id, channel, target, purpose, code_hash, max_attempts, expires_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [user.id, resolved.channel, resolved.target, purpose, codeHash, config.otpMaxAttempts, expiresAt]
   );
@@ -105,7 +106,7 @@ async function issueOtp(user, channel, purpose) {
 
 async function verifyOtpRecord(userId, otpCode, purpose) {
   const res = await query(
-    `SELECT * FROM otp_verifications
+    `SELECT * FROM otp_codes
      WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL
      ORDER BY created_at DESC
      LIMIT 1`,
@@ -132,7 +133,7 @@ async function verifyOtpRecord(userId, otpCode, purpose) {
 
   if (hashOtpCode(otpCode) !== record.code_hash) {
     const newAttempts = record.attempts + 1;
-    await query('UPDATE otp_verifications SET attempts = $1 WHERE id = $2', [newAttempts, record.id]);
+    await query('UPDATE otp_codes SET attempts = $1 WHERE id = $2', [newAttempts, record.id]);
     const attemptsRemaining = Math.max(0, record.max_attempts - newAttempts);
     return {
       ok: false,
@@ -146,7 +147,7 @@ async function verifyOtpRecord(userId, otpCode, purpose) {
     };
   }
 
-  await query('UPDATE otp_verifications SET consumed_at = NOW() WHERE id = $1', [record.id]);
+  await query('UPDATE otp_codes SET consumed_at = NOW() WHERE id = $1', [record.id]);
   return { ok: true, record };
 }
 
@@ -183,7 +184,7 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
         }
       }
 
-      if (conflicts.some((u) => u.is_verified)) {
+      if (conflicts.some((u) => u.email_verified)) {
         return res.status(409).json({
           error: 'ACCOUNT_EXISTS',
           message: 'An account with that email or mobile number already exists.'
@@ -197,7 +198,7 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
         // Refresh unverified pending signup
         const updated = await query(
           `UPDATE users
-           SET full_name = $1, email = $2, mobile = $3, auid = $4, password_hash = $5, updated_at = NOW()
+           SET name = $1, email = $2, mobile = $3, auid = $4, password_hash = $5, updated_at = NOW()
            WHERE id = $6
            RETURNING *`,
           [fullName, email, mobile, auid, passwordHash, conflicts[0].id]
@@ -210,7 +211,7 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
         });
       } else {
         const inserted = await query(
-          `INSERT INTO users (full_name, email, mobile, auid, password_hash, is_verified)
+          `INSERT INTO users (name, email, mobile, auid, password_hash, email_verified)
            VALUES ($1, $2, $3, $4, $5, FALSE)
            RETURNING *`,
           [fullName, email, mobile, auid, passwordHash]
@@ -300,7 +301,7 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
         const sessionId = crypto.randomUUID();
         const updated = await query(
           `UPDATE users
-           SET is_verified = TRUE, active_session_id = $1, updated_at = NOW()
+           SET email_verified = TRUE, active_session_id = $1, updated_at = NOW()
            WHERE id = $2
            RETURNING *`,
           [sessionId, user.id]
@@ -392,7 +393,7 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
         });
       }
 
-      if (!user.is_verified) {
+      if (!user.email_verified) {
         return res.status(403).json({
           error: 'ACCOUNT_NOT_VERIFIED',
           message: 'Your account is not verified yet. Please complete OTP verification.'
@@ -488,7 +489,7 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
       await query(
         `UPDATE users
          SET password_hash = $1,
-             is_verified = TRUE,
+             email_verified = TRUE,
              failed_login_attempts = 0,
              locked_until = NULL,
              active_session_id = NULL,

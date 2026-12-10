@@ -4,3 +4,4 @@ node_modules/
 .pglite-data/
 node_modules
 *.tmp
+skillnavix_backup.sql

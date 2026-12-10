@@ -16,7 +16,7 @@ let app;
 async function answerTestCorrectly(token, attemptId, questions, { desiredCorrectCount }) {
   const qIds = questions.map((q) => q.id);
   const keyRes = await query(
-    'SELECT id, correct_option_index FROM questions WHERE id = ANY($1::uuid[])',
+    'SELECT id, correct_option_index FROM questions WHERE id = ANY($1::int[])',
     [qIds]
   );
   const keyMap = new Map(keyRes.rows.map((r) => [r.id, r.correct_option_index]));
@@ -104,7 +104,7 @@ describe('SkillnaviX Phase 1 MVP API', () => {
     const expiredOtp = resend.body.otp.devOtp;
 
     await query(
-      `UPDATE otp_verifications
+      `UPDATE otp_codes
        SET expires_at = NOW() - INTERVAL '1 minute'
        WHERE target = '+919900112233' AND consumed_at IS NULL`
     );

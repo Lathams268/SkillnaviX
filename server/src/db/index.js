@@ -1,11 +1,11 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { PGlite } from '@electric-sql/pglite';
+import '../config.js';
+import { runMigrations } from './migrate.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SCHEMA_PATH = path.join(__dirname, 'schema.sql');
 
 let pool = null;
 let pglite = null;
@@ -62,7 +62,8 @@ export async function withTransaction(fn) {
   if (driverName === 'pglite') {
     return pglite.transaction(async (tx) => {
       return fn({
-        query: (text, params = []) => tx.query(text, params)
+        query: (text, params = []) => tx.query(text, params),
+        exec: (sqlText) => tx.exec(sqlText)
       });
     });
   }
@@ -71,7 +72,8 @@ export async function withTransaction(fn) {
   try {
     await client.query('BEGIN');
     const result = await fn({
-      query: (text, params = []) => client.query(text, params)
+      query: (text, params = []) => client.query(text, params),
+      exec: (sqlText) => client.query(sqlText)
     });
     await client.query('COMMIT');
     return result;
@@ -84,8 +86,7 @@ export async function withTransaction(fn) {
 }
 
 export async function initSchema() {
-  const schemaSql = await fs.readFile(SCHEMA_PATH, 'utf8');
-  await execSql(schemaSql);
+  return runMigrations();
 }
 
 export async function closeDb() {
