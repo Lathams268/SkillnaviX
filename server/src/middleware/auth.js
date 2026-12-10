@@ -30,7 +30,8 @@ export async function requireAuth(req, res, next) {
     }
 
     const result = await query(
-      `SELECT id, name, email, mobile, auid, role, email_verified, active_session_id, domain_id, target_role_id, created_at
+      `SELECT id, name, email, mobile, auid, role, email_verified, active_session_id,
+              domain_id, target_role_id, study_year, tpo_consent, tpo_consent_updated_at, created_at
        FROM users
        WHERE id = $1`,
       [payload.sub]
@@ -69,6 +70,9 @@ export async function requireAuth(req, res, next) {
       isVerified: user.email_verified,
       selectedSubjectId: user.domain_id,
       targetRoleId: user.target_role_id,
+      studyYear: user.study_year ?? null,
+      tpoConsent: Boolean(user.tpo_consent),
+      tpoConsentUpdatedAt: user.tpo_consent_updated_at ?? null,
       sessionId: user.active_session_id
     };
     return next();

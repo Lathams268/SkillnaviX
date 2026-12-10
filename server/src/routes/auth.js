@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import bcrypt from 'bcryptjs';
+import { z } from 'zod';
 import { config } from '../config.js';
 import { query } from '../db/index.js';
 import { requireAuth, signAuthToken } from '../middleware/auth.js';
@@ -34,9 +35,21 @@ function sanitizeUser(row) {
     role: row.role,
     isVerified: row.email_verified,
     selectedSubjectId: row.domain_id,
-    targetRoleId: row.target_role_id ?? null
+    targetRoleId: row.target_role_id ?? null,
+    studyYear: row.study_year ?? null,
+    tpoConsent: Boolean(row.tpo_consent),
+    tpoConsentUpdatedAt: row.tpo_consent_updated_at ?? null
   };
 }
+
+const updateProfileSchema = z
+  .object({
+    studyYear: z.coerce.number().int().min(1).max(5).nullable().optional(),
+    tpoConsent: z.boolean().optional()
+  })
+  .refine((v) => v.studyYear !== undefined || v.tpoConsent !== undefined, {
+    message: 'Provide studyYear or tpoConsent to update.'
+  });
 
 async function findUserByIdentifier(identifier) {
   const raw = String(identifier || '').trim();
@@ -510,6 +523,45 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
 
   router.get('/me', requireAuth, (req, res) => {
     return res.json({ user: req.user });
+  });
+
+  router.patch('/profile', requireAuth, async (req, res, next) => {
+    try {
+      const parsed = updateProfileSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message || 'Invalid profile update.'
+        });
+      }
+
+      const updates = [];
+      const values = [];
+      let idx = 1;
+
+      if (parsed.data.studyYear !== undefined) {
+        updates.push(`study_year = $${idx++}`);
+        values.push(parsed.data.studyYear);
+      }
+      if (parsed.data.tpoConsent !== undefined) {
+        updates.push(`tpo_consent = $${idx++}`);
+        values.push(parsed.data.tpoConsent);
+        updates.push('tpo_consent_updated_at = NOW()');
+      }
+      updates.push('updated_at = NOW()');
+      values.push(req.user.id);
+
+      const updated = await query(
+        `UPDATE users SET ${updates.join(', ')} WHERE id = $${idx} RETURNING *`,
+        values
+      );
+      return res.json({
+        message: 'Profile preferences updated.',
+        user: sanitizeUser(updated.rows[0])
+      });
+    } catch (err) {
+      return next(err);
+    }
   });
 
   router.post('/signout', requireAuth, async (req, res, next) => {

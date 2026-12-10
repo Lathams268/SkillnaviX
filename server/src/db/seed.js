@@ -8,9 +8,26 @@ import {
   SAMPLE_STUDENTS_SEED
 } from './seedPhase2Data.js';
 import { COMPANIES_SEED } from './seedPhase3Data.js';
+import {
+  CURATED_RECRUITERS_SEED,
+  EXTRA_SAMPLE_STUDENTS_PHASE4,
+  SAMPLE_JOB_LISTINGS_SEED,
+  SAMPLE_STUDENT_PHASE4_UPDATES,
+  SAMPLE_TPO_SEED
+} from './seedPhase4Data.js';
 
 function normalizeAlias(text) {
   return String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function buildSeedDedupeKey(companyName, title, listingType = 'job') {
+  const norm = (v) =>
+    String(v || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+  return `${norm(companyName)}::${norm(title)}::${norm(listingType)}`;
 }
 
 export async function seedDatabase({ reset = false } = {}) {
@@ -18,6 +35,11 @@ export async function seedDatabase({ reset = false } = {}) {
 
   await withTransaction(async (tx) => {
     if (reset) {
+      await tx.query('DELETE FROM doubt_chat_messages');
+      await tx.query('DELETE FROM job_sync_runs');
+      await tx.query('DELETE FROM job_listing_skills');
+      await tx.query('DELETE FROM job_listings');
+      await tx.query('DELETE FROM curated_recruiters');
       await tx.query('DELETE FROM interview_failure_reviews');
       await tx.query('DELETE FROM mock_interviews');
       await tx.query('DELETE FROM company_role_skills');
@@ -449,6 +471,245 @@ export async function seedDatabase({ reset = false } = {}) {
         }
       }
     }
+
+    // 8. Phase 4 Ecosystem Seed: TPO user, student year/consent updates, curated recruiters & sample job listings
+    const existingTpo = await tx.query('SELECT id FROM users WHERE email = $1', [SAMPLE_TPO_SEED.email]);
+    if (existingTpo.rows.length === 0) {
+      const tpoHash = await bcrypt.hash(SAMPLE_TPO_SEED.password, 10);
+      await tx.query(
+        `INSERT INTO users (name, email, auid, password_hash, role, email_verified, is_sample)
+         VALUES ($1, $2, $3, $4, 'tpo', TRUE, TRUE)`,
+        [SAMPLE_TPO_SEED.name, SAMPLE_TPO_SEED.email, SAMPLE_TPO_SEED.auid, tpoHash]
+      );
+    }
+
+    for (const upd of SAMPLE_STUDENT_PHASE4_UPDATES) {
+      await tx.query(
+        `UPDATE users
+         SET study_year = COALESCE(study_year, $1),
+             tpo_consent = CASE WHEN tpo_consent_updated_at IS NULL THEN $2 ELSE tpo_consent END,
+             tpo_consent_updated_at = COALESCE(tpo_consent_updated_at, NOW())
+         WHERE email = $3 AND is_sample = TRUE`,
+        [upd.studyYear, upd.tpoConsent, upd.email]
+      );
+    }
+
+    for (const stu of EXTRA_SAMPLE_STUDENTS_PHASE4) {
+      const roleId = roleIdBySlug.get(stu.targetRoleSlug) || null;
+      const existingStu = await tx.query('SELECT id FROM users WHERE email = $1', [stu.email]);
+      let studentId;
+      let isNewStudent = false;
+
+      if (existingStu.rows.length > 0) {
+        studentId = existingStu.rows[0].id;
+      } else {
+        isNewStudent = true;
+        const stuHash = await bcrypt.hash(stu.password, 10);
+        const insStu = await tx.query(
+          `INSERT INTO users (
+             name, email, auid, password_hash, role, email_verified,
+             domain_id, target_role_id, study_year, tpo_consent, tpo_consent_updated_at,
+             last_activity_at, is_sample
+           )
+           VALUES ($1, $2, $3, $4, 'student', TRUE, $5, $6, $7, $8, NOW(), NOW() - ($9 || ' days')::interval, TRUE)
+           RETURNING id`,
+          [
+            stu.name,
+            stu.email,
+            stu.auid,
+            stuHash,
+            pythonId,
+            roleId,
+            stu.studyYear,
+            stu.tpoConsent,
+            String(stu.inactiveDaysAgo)
+          ]
+        );
+        studentId = insStu.rows[0].id;
+      }
+
+      if (isNewStudent && pythonId && pythonChaptersInOrder.length > 0) {
+        for (let i = 0; i < pythonChaptersInOrder.length; i += 1) {
+          const ch = pythonChaptersInOrder[i];
+          await tx.query(
+            `INSERT INTO user_chapter_progress (user_id, chapter_id, is_unlocked, unlocked_at)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (user_id, chapter_id) DO NOTHING`,
+            [studentId, ch.id, i === 0, i === 0 ? new Date() : null]
+          );
+        }
+
+        for (const att of stu.attempts) {
+          const ch = pythonChaptersInOrder[att.chapterOrderInTrack - 1];
+          if (!ch) continue;
+          const totalQuestions = 10;
+          const correctAnswers = Math.round((att.scorePercentage / 100) * totalQuestions);
+          const passed = att.scorePercentage >= ch.pass_percentage;
+
+          await tx.query(
+            `INSERT INTO test_attempts (
+               user_id, test_type, domain_id, chapter_id, topic,
+               question_ids, answers, total_questions, correct_answers, score_percentage,
+               passed, pass_mark, status, time_limit_seconds,
+               started_at, expires_at, submitted_at, attempt_date, is_sample
+             )
+             VALUES (
+               $1, 'chapter', $2, $3, $4,
+               '[]'::jsonb, '{}'::jsonb, $5, $6, $7,
+               $8, $9, 'submitted', $10,
+               NOW() - ($11 || ' days')::interval,
+               NOW() - ($11 || ' days')::interval + INTERVAL '10 minutes',
+               NOW() - ($11 || ' days')::interval,
+               NOW() - ($11 || ' days')::interval,
+               TRUE
+             )`,
+            [
+              studentId,
+              pythonId,
+              ch.id,
+              ch.topic,
+              totalQuestions,
+              correctAnswers,
+              att.scorePercentage,
+              passed,
+              ch.pass_percentage,
+              ch.time_limit_seconds,
+              String(att.daysAgo)
+            ]
+          );
+
+          await tx.query(
+            `UPDATE user_chapter_progress
+             SET is_unlocked = TRUE,
+                 attempts_used = attempts_used + 1,
+                 best_score = GREATEST(best_score, $1),
+                 is_passed = is_passed OR $2,
+                 unlocked_at = COALESCE(unlocked_at, NOW() - ($3 || ' days')::interval),
+                 passed_at = CASE WHEN $2 AND passed_at IS NULL THEN NOW() - ($3 || ' days')::interval ELSE passed_at END
+             WHERE user_id = $4 AND chapter_id = $5`,
+            [att.scorePercentage, passed, String(att.daysAgo), studentId, ch.id]
+          );
+
+          if (passed && att.chapterOrderInTrack < pythonChaptersInOrder.length) {
+            const nextCh = pythonChaptersInOrder[att.chapterOrderInTrack];
+            await tx.query(
+              `UPDATE user_chapter_progress
+               SET is_unlocked = TRUE,
+                   unlocked_at = COALESCE(unlocked_at, NOW() - ($1 || ' days')::interval)
+               WHERE user_id = $2 AND chapter_id = $3`,
+              [String(att.daysAgo), studentId, nextCh.id]
+            );
+          }
+
+          if (ch.skill_id) {
+            const status = att.scorePercentage >= 70 ? 'proficient' : 'in_progress';
+            await tx.query(
+              `INSERT INTO user_skills (user_id, skill_id, status, score, attempts_count, last_assessed_at, updated_at)
+               VALUES ($1, $2, $3, $4, 1, NOW() - ($5 || ' days')::interval, NOW())
+               ON CONFLICT (user_id, skill_id) DO UPDATE SET
+                 score = EXCLUDED.score,
+                 status = EXCLUDED.status,
+                 attempts_count = user_skills.attempts_count + 1,
+                 last_assessed_at = EXCLUDED.last_assessed_at,
+                 updated_at = NOW()`,
+              [studentId, ch.skill_id, status, att.scorePercentage, String(att.daysAgo)]
+            );
+          }
+        }
+
+        for (const extra of stu.extraSkills || []) {
+          const sId = skillIdBySlug.get(extra.skillSlug);
+          if (!sId) continue;
+          const status = extra.score >= 70 ? 'proficient' : 'in_progress';
+          await tx.query(
+            `INSERT INTO user_skills (user_id, skill_id, status, score, attempts_count, last_assessed_at, updated_at)
+             VALUES ($1, $2, $3, $4, 1, NOW() - INTERVAL '2 days', NOW())
+             ON CONFLICT (user_id, skill_id) DO UPDATE SET
+               score = GREATEST(user_skills.score, EXCLUDED.score),
+               status = EXCLUDED.status,
+               updated_at = NOW()`,
+            [studentId, sId, status, extra.score]
+          );
+        }
+      }
+    }
+
+    for (const rec of CURATED_RECRUITERS_SEED) {
+      await tx.query(
+        `INSERT INTO curated_recruiters (
+           slug, name, industry, careers_url, primary_domain_slug,
+           eligible_years, default_skills, is_active, is_sample
+         )
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, TRUE, TRUE)
+         ON CONFLICT (slug) DO UPDATE SET
+           name = EXCLUDED.name,
+           industry = EXCLUDED.industry,
+           careers_url = EXCLUDED.careers_url,
+           primary_domain_slug = EXCLUDED.primary_domain_slug,
+           eligible_years = EXCLUDED.eligible_years,
+           default_skills = EXCLUDED.default_skills`,
+        [
+          rec.slug,
+          rec.name,
+          rec.industry,
+          rec.careersUrl,
+          rec.primaryDomainSlug,
+          JSON.stringify(rec.eligibleYears),
+          JSON.stringify(rec.defaultSkills)
+        ]
+      );
+    }
+
+    for (const job of SAMPLE_JOB_LISTINGS_SEED) {
+      const dedupeKey = buildSeedDedupeKey(job.companyName, job.title, job.listingType);
+      const domId = job.domainSlug ? domainIdBySlug.get(job.domainSlug) || null : null;
+
+      const jobRes = await tx.query(
+        `INSERT INTO job_listings (
+           source, external_id, dedupe_key, company_name, title, listing_type,
+           location, description, apply_url, domain_id, domain_slug,
+           eligible_years, raw_skills, is_active, is_sample
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, TRUE, $14)
+         ON CONFLICT (dedupe_key) DO UPDATE SET
+           description = EXCLUDED.description,
+           apply_url = EXCLUDED.apply_url,
+           domain_id = COALESCE(EXCLUDED.domain_id, job_listings.domain_id),
+           domain_slug = COALESCE(EXCLUDED.domain_slug, job_listings.domain_slug),
+           eligible_years = EXCLUDED.eligible_years,
+           raw_skills = EXCLUDED.raw_skills,
+           is_active = TRUE
+         RETURNING id`,
+        [
+          job.source,
+          job.externalId,
+          dedupeKey,
+          job.companyName,
+          job.title,
+          job.listingType,
+          job.location,
+          job.description,
+          job.applyUrl,
+          domId,
+          job.domainSlug || null,
+          JSON.stringify(job.eligibleYears || [2, 3, 4]),
+          JSON.stringify(job.rawSkills || []),
+          Boolean(job.isSample)
+        ]
+      );
+      const listingId = jobRes.rows[0].id;
+
+      for (const term of job.rawSkills || []) {
+        const sId = skillIdByAlias.get(normalizeAlias(term));
+        if (!sId) continue;
+        await tx.query(
+          `INSERT INTO job_listing_skills (job_listing_id, skill_id, matched_term)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (job_listing_id, skill_id) DO NOTHING`,
+          [listingId, sId, term]
+        );
+      }
+    }
   });
 }
 
@@ -470,7 +731,9 @@ if (process.argv[1] && process.argv[1].endsWith('seed.js')) {
           (SELECT COUNT(*)::int FROM users WHERE is_sample = TRUE) AS sample_users,
           (SELECT COUNT(*)::int FROM test_attempts WHERE is_sample = TRUE) AS sample_attempts,
           (SELECT COUNT(*)::int FROM companies WHERE is_sample = TRUE) AS sample_companies,
-          (SELECT COUNT(*)::int FROM company_roles WHERE is_sample = TRUE) AS sample_company_roles`
+          (SELECT COUNT(*)::int FROM company_roles WHERE is_sample = TRUE) AS sample_company_roles,
+          (SELECT COUNT(*)::int FROM curated_recruiters) AS curated_recruiters,
+          (SELECT COUNT(*)::int FROM job_listings) AS job_listings`
       );
       console.log('Seed completed:', counts.rows[0]);
       await closeDb();
@@ -479,50 +742,5 @@ if (process.argv[1] && process.argv[1].endsWith('seed.js')) {
       console.error('Seed failed:', err);
       await closeDb();
       process.exit(1);
-      // 7. Seed Phase 3 sample companies, roles, and required skill scores (is_sample = TRUE)
-    for (const comp of COMPANIES_SEED) {
-      const compRes = await tx.query(
-        `INSERT INTO companies (slug, name, industry, description, is_sample)
-         VALUES ($1, $2, $3, $4, TRUE)
-         ON CONFLICT (slug) DO UPDATE SET
-           name = EXCLUDED.name,
-           industry = EXCLUDED.industry,
-           description = EXCLUDED.description,
-           is_sample = TRUE
-         RETURNING id`,
-        [comp.slug, comp.name, comp.industry, comp.description]
-      );
-      const companyId = compRes.rows[0].id;
-
-      for (const role of comp.roles) {
-        const targetRoleId = role.targetRoleSlug ? roleIdBySlug.get(role.targetRoleSlug) || null : null;
-        const roleRes = await tx.query(
-          `INSERT INTO company_roles (company_id, target_role_id, slug, title, description, min_avg_score, is_sample)
-           VALUES ($1, $2, $3, $4, $5, $6, TRUE)
-           ON CONFLICT (company_id, slug) DO UPDATE SET
-             target_role_id = EXCLUDED.target_role_id,
-             title = EXCLUDED.title,
-             description = EXCLUDED.description,
-             min_avg_score = EXCLUDED.min_avg_score,
-             is_sample = TRUE
-           RETURNING id`,
-          [companyId, targetRoleId, role.slug, role.title, comp.description, role.minAvgScore ?? 60]
-        );
-        const companyRoleId = roleRes.rows[0].id;
-
-        for (const sk of role.skills) {
-          const skillId = skillIdBySlug.get(sk.skillSlug);
-          if (!skillId) continue;
-          await tx.query(
-            `INSERT INTO company_role_skills (company_role_id, skill_id, required_score, is_sample)
-             VALUES ($1, $2, $3, TRUE)
-             ON CONFLICT (company_role_id, skill_id) DO UPDATE SET
-               required_score = EXCLUDED.required_score,
-               is_sample = TRUE`,
-            [companyRoleId, skillId, sk.requiredScore]
-          );
-        }
-      }
-    }
-  });
+    });
 }

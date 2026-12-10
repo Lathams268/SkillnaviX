@@ -3,11 +3,13 @@ import { getDriverName, initSchema } from './db/index.js';
 import { seedDatabase } from './db/seed.js';
 import { createApp } from './app.js';
 import { startInactivityScheduler } from './services/inactivityJob.js';
+import { startJobSyncScheduler } from './services/jobService.js';
 
 async function start() {
   await initSchema();
   await seedDatabase({ reset: false });
   startInactivityScheduler();
+  startJobSyncScheduler();
 
   const app = createApp();
   app.listen(config.port, () => {

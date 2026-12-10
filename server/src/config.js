@@ -39,5 +39,18 @@ export const config = {
   llmBaseUrl: process.env.LLM_BASE_URL || 'https://api.openai.com/v1',
   encryptionKey: (process.env.ENCRYPTION_KEY || '').trim(),
   interviewMinAvgScore: Number(process.env.INTERVIEW_MIN_AVG_SCORE || 60),
-  interviewDailyLimit: Number(process.env.INTERVIEW_DAILY_LIMIT || 5)
+  interviewDailyLimit: Number(process.env.INTERVIEW_DAILY_LIMIT || 5),
+  // Phase 4 Ecosystem settings (all external API keys remain strictly on backend)
+  adzunaAppId: (process.env.ADZUNA_APP_ID || '').trim(),
+  adzunaAppKey: (process.env.ADZUNA_APP_KEY || '').trim(),
+  adzunaCountry: (process.env.ADZUNA_COUNTRY || 'in').trim().toLowerCase(),
+  joobleApiKey: (process.env.JOOBLE_API_KEY || '').trim(),
+  ncsApiKey: (process.env.NCS_API_KEY || '').trim(),
+  ncsApiUrl: (process.env.NCS_API_URL || '').trim(),
+  jobSyncIntervalHours: Number(process.env.JOB_SYNC_INTERVAL_HOURS || 12),
+  jobMatchThreshold: Number(process.env.JOB_MATCH_THRESHOLD || 50),
+  emailServiceEnabled: process.env.EMAIL_SERVICE_ENABLED === 'true',
+  smtpHost: (process.env.SMTP_HOST || '').trim(),
+  emailWebhookUrl: (process.env.EMAIL_WEBHOOK_URL || '').trim(),
+  emailFrom: (process.env.EMAIL_FROM || 'alerts@skillnavix.local').trim()
 };

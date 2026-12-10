@@ -4,6 +4,7 @@ export function createRateLimiters(overrides = {}) {
   const loginMax = overrides.loginMax ?? Number(process.env.RATE_LIMIT_LOGIN_MAX || 20);
   const otpMax = overrides.otpMax ?? Number(process.env.RATE_LIMIT_OTP_MAX || 15);
   const aiMax = overrides.aiMax ?? Number(process.env.RATE_LIMIT_AI_MAX || 20);
+  const chatMax = overrides.chatMax ?? Number(process.env.RATE_LIMIT_CHAT_MAX || 25);
   const windowMs = overrides.windowMs ?? 15 * 60 * 1000;
 
   const makeLimiter = (max, code, message) =>
@@ -35,6 +36,11 @@ export function createRateLimiters(overrides = {}) {
       aiMax,
       'AI_RATE_LIMIT_EXCEEDED',
       'Too many AI requests. Please wait a few minutes before starting or submitting another AI review.'
+    ),
+    chatLimiter: makeLimiter(
+      chatMax,
+      'CHAT_RATE_LIMIT_EXCEEDED',
+      'Too many doubt chat messages in a short window. Please wait a few minutes before asking another question.'
     )
   };
 }
