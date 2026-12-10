@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { query, withTransaction } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
+import { syncUserSkillsFromAttempt } from '../services/skillService.js';
 import {
   buildRoadmapForUser,
   ensureSubjectProgressInitialized,
@@ -300,7 +301,14 @@ export function createTestsRouter() {
           [req.user.id, chapterId]
         );
 
+        await tx.query('UPDATE users SET last_activity_at = NOW(), updated_at = NOW() WHERE id = $1', [
+          req.user.id
+        ]);
+
         const attempt = attemptRes.rows[0];
+        await tx.query('UPDATE users SET last_activity_at = NOW(), updated_at = NOW() WHERE id = $1', [
+          req.user.id
+        ]);
         return {
           errorStatus: null,
           body: {
@@ -422,6 +430,9 @@ export function createTestsRouter() {
         );
 
         const attempt = attemptRes.rows[0];
+        await tx.query('UPDATE users SET last_activity_at = NOW(), updated_at = NOW() WHERE id = $1', [
+          req.user.id
+        ]);
         return {
           errorStatus: null,
           body: {
@@ -665,6 +676,11 @@ export function createTestsRouter() {
             allLevelsCompleted = unlockRes.allLevelsCompleted;
           }
         }
+
+        await syncUserSkillsFromAttempt(req.user.id, savedAttempt, tx);
+        await tx.query('UPDATE users SET last_activity_at = NOW(), updated_at = NOW() WHERE id = $1', [
+          req.user.id
+        ]);
 
         const resultPayload = await buildAttemptResultPayload(savedAttempt, tx);
         return {

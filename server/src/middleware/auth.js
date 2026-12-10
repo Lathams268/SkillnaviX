@@ -30,7 +30,7 @@ export async function requireAuth(req, res, next) {
     }
 
     const result = await query(
-      `SELECT id, name, email, mobile, auid, role, email_verified, active_session_id, domain_id, created_at
+      `SELECT id, name, email, mobile, auid, role, email_verified, active_session_id, domain_id, target_role_id, created_at
        FROM users
        WHERE id = $1`,
       [payload.sub]
@@ -68,10 +68,23 @@ export async function requireAuth(req, res, next) {
       role: user.role,
       isVerified: user.email_verified,
       selectedSubjectId: user.domain_id,
+      targetRoleId: user.target_role_id,
       sessionId: user.active_session_id
     };
     return next();
   } catch (err) {
     return next(err);
   }
+}
+
+export function requireRole(...allowedRoles) {
+  return (req, res, next) => {
+    if (!req.user || !allowedRoles.includes(req.user.role)) {
+      return res.status(403).json({
+        error: 'FORBIDDEN',
+        message: 'You do not have permission to access this resource.'
+      });
+    }
+    return next();
+  };
 }

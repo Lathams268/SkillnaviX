@@ -33,7 +33,8 @@ function sanitizeUser(row) {
     auid: row.auid,
     role: row.role,
     isVerified: row.email_verified,
-    selectedSubjectId: row.domain_id
+    selectedSubjectId: row.domain_id,
+    targetRoleId: row.target_role_id ?? null
   };
 }
 
@@ -195,10 +196,10 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
       let user;
 
       if (conflicts.length === 1) {
-        // Refresh unverified pending signup
+        // Refresh unverified pending signup (always student)
         const updated = await query(
           `UPDATE users
-           SET name = $1, email = $2, mobile = $3, auid = $4, password_hash = $5, updated_at = NOW()
+           SET name = $1, email = $2, mobile = $3, auid = $4, password_hash = $5, role = 'student', updated_at = NOW()
            WHERE id = $6
            RETURNING *`,
           [fullName, email, mobile, auid, passwordHash, conflicts[0].id]
@@ -210,9 +211,10 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
           message: 'Email and mobile belong to separate pending accounts.'
         });
       } else {
+        // Public signup always creates 'student' accounts only
         const inserted = await query(
-          `INSERT INTO users (name, email, mobile, auid, password_hash, email_verified)
-           VALUES ($1, $2, $3, $4, $5, FALSE)
+          `INSERT INTO users (name, email, mobile, auid, password_hash, role, email_verified)
+           VALUES ($1, $2, $3, $4, $5, 'student', FALSE)
            RETURNING *`,
           [fullName, email, mobile, auid, passwordHash]
         );
@@ -301,7 +303,7 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
         const sessionId = crypto.randomUUID();
         const updated = await query(
           `UPDATE users
-           SET email_verified = TRUE, active_session_id = $1, updated_at = NOW()
+           SET email_verified = TRUE, active_session_id = $1, last_activity_at = NOW(), updated_at = NOW()
            WHERE id = $2
            RETURNING *`,
           [sessionId, user.id]
@@ -403,7 +405,7 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
       const sessionId = crypto.randomUUID();
       const updated = await query(
         `UPDATE users
-         SET failed_login_attempts = 0, locked_until = NULL, active_session_id = $1, updated_at = NOW()
+         SET failed_login_attempts = 0, locked_until = NULL, active_session_id = $1, last_activity_at = NOW(), updated_at = NOW()
          WHERE id = $2
          RETURNING *`,
         [sessionId, user.id]

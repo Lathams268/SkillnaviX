@@ -1,19 +1,88 @@
+import bcrypt from 'bcryptjs';
 import { initSchema, query, withTransaction, closeDb } from './index.js';
 import { SUBJECTS_SEED, PYTHON_CURRICULUM, MATHS_APTITUDE_QUESTIONS } from './seedData.js';
+import {
+  SKILLS_SEED,
+  TARGET_ROLES_SEED,
+  SAMPLE_MENTOR_SEED,
+  SAMPLE_STUDENTS_SEED
+} from './seedPhase2Data.js';
+
+function normalizeAlias(text) {
+  return String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
 
 export async function seedDatabase({ reset = false } = {}) {
   await initSchema();
 
   await withTransaction(async (tx) => {
     if (reset) {
+      await tx.query('DELETE FROM notifications');
+      await tx.query('DELETE FROM mentor_students');
+      await tx.query('DELETE FROM user_skills');
       await tx.query('DELETE FROM test_attempts');
       await tx.query('DELETE FROM user_chapter_progress');
       await tx.query('DELETE FROM questions');
       await tx.query('DELETE FROM chapters');
       await tx.query('DELETE FROM levels');
+      await tx.query('DELETE FROM role_skill_requirements');
+      await tx.query('DELETE FROM target_roles');
+      await tx.query('DELETE FROM skill_synonyms');
+      await tx.query('DELETE FROM skills');
+      await tx.query('DELETE FROM users');
       await tx.query('DELETE FROM domains');
     }
 
+    // 1. Seed master skills and synonyms (marked is_sample = TRUE)
+    const skillIdBySlug = new Map();
+    const skillIdByAlias = new Map();
+
+    for (const sk of SKILLS_SEED) {
+      const existingSkill = await tx.query(
+        `SELECT id FROM skills WHERE slug = $1 OR LOWER(name) = LOWER($2) LIMIT 1`,
+        [sk.slug, sk.name]
+      );
+
+      let skillId;
+      if (existingSkill.rows.length > 0) {
+        const upd = await tx.query(
+          `UPDATE skills
+           SET slug = COALESCE(slug, $1),
+               category = COALESCE(category, $2),
+               description = COALESCE(description, $3)
+           WHERE id = $4
+           RETURNING id`,
+          [sk.slug, sk.category, sk.description, existingSkill.rows[0].id]
+        );
+        skillId = upd.rows[0].id;
+      } else {
+        const ins = await tx.query(
+          `INSERT INTO skills (slug, name, category, description, is_sample)
+           VALUES ($1, $2, $3, $4, TRUE)
+           RETURNING id`,
+          [sk.slug, sk.name, sk.category, sk.description]
+        );
+        skillId = ins.rows[0].id;
+      }
+
+      skillIdBySlug.set(sk.slug, skillId);
+      skillIdByAlias.set(normalizeAlias(sk.name), skillId);
+
+      for (const alias of sk.synonyms) {
+        const norm = normalizeAlias(alias);
+        skillIdByAlias.set(norm, skillId);
+        await tx.query(
+          `INSERT INTO skill_synonyms (skill_id, synonym, normalized_synonym, is_sample)
+           VALUES ($1, $2, $3, TRUE)
+           ON CONFLICT (normalized_synonym) DO UPDATE SET
+             skill_id = EXCLUDED.skill_id,
+             synonym = EXCLUDED.synonym`,
+          [skillId, alias, norm]
+        );
+      }
+    }
+
+    // 2. Seed domains & core subjects (non-destructive)
     const domainIdBySlug = new Map();
 
     for (const subj of SUBJECTS_SEED) {
@@ -48,7 +117,6 @@ export async function seedDatabase({ reset = false } = {}) {
 
       domainIdBySlug.set(subj.slug, domainId);
 
-      // Every domain/subject has three levels: Basic, Intermediate, Advanced
       const defaultLevels = [
         { name: 'Basic', order: 1, desc: `Foundations of ${subj.name}.` },
         { name: 'Intermediate', order: 2, desc: `Applied patterns and core problem solving in ${subj.name}.` },
@@ -65,8 +133,10 @@ export async function seedDatabase({ reset = false } = {}) {
       }
     }
 
-    // Seed full Python curriculum (Basic, Intermediate, Advanced + chapters + 15 questions per chapter)
+    // 3. Seed Python curriculum + link chapters/questions to canonical skills
     const pythonId = domainIdBySlug.get('python');
+    const pythonChaptersInOrder = [];
+
     if (pythonId) {
       for (const levelData of PYTHON_CURRICULUM) {
         const levelRes = await tx.query(
@@ -80,13 +150,14 @@ export async function seedDatabase({ reset = false } = {}) {
         const levelId = levelRes.rows[0].id;
 
         for (const ch of levelData.chapters) {
+          const chSkillId = skillIdByAlias.get(normalizeAlias(ch.topic)) || null;
           const chRes = await tx.query(
             `INSERT INTO chapters (
                domain_id, level_id, chapter_order, title, topic, summary,
                notes_markdown, youtube_references, question_count, pass_percentage,
-               time_limit_seconds, max_attempts
+               time_limit_seconds, max_attempts, skill_id
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13)
              ON CONFLICT (level_id, chapter_order) DO UPDATE SET
                title = EXCLUDED.title,
                topic = EXCLUDED.topic,
@@ -96,8 +167,9 @@ export async function seedDatabase({ reset = false } = {}) {
                question_count = EXCLUDED.question_count,
                pass_percentage = EXCLUDED.pass_percentage,
                time_limit_seconds = EXCLUDED.time_limit_seconds,
-               max_attempts = EXCLUDED.max_attempts
-             RETURNING id`,
+               max_attempts = EXCLUDED.max_attempts,
+               skill_id = COALESCE(chapters.skill_id, EXCLUDED.skill_id)
+             RETURNING id, topic, pass_percentage, time_limit_seconds, skill_id`,
             [
               pythonId,
               levelId,
@@ -110,40 +182,220 @@ export async function seedDatabase({ reset = false } = {}) {
               ch.questionCount,
               ch.passPercentage,
               ch.timeLimitSeconds,
-              ch.maxAttempts
+              ch.maxAttempts,
+              chSkillId
             ]
           );
-          const chapterId = chRes.rows[0].id;
+          const chapterRow = chRes.rows[0];
+          pythonChaptersInOrder.push(chapterRow);
 
           for (const q of ch.questions) {
             const existsQ = await tx.query(
-              `SELECT id FROM questions WHERE test_type = 'chapter' AND chapter_id = $1 AND prompt = $2 LIMIT 1`,
-              [chapterId, q.prompt]
+              `SELECT id, skill_id FROM questions WHERE test_type = 'chapter' AND chapter_id = $1 AND prompt = $2 LIMIT 1`,
+              [chapterRow.id, q.prompt]
             );
             if (existsQ.rows.length === 0) {
               await tx.query(
-                `INSERT INTO questions (test_type, chapter_id, topic, prompt, options, correct_option_index, explanation)
-                 VALUES ('chapter', $1, $2, $3, $4::jsonb, $5, $6)`,
-                [chapterId, ch.topic, q.prompt, JSON.stringify(q.options), q.correctOptionIndex, q.explanation]
+                `INSERT INTO questions (test_type, chapter_id, topic, prompt, options, correct_option_index, explanation, skill_id)
+                 VALUES ('chapter', $1, $2, $3, $4::jsonb, $5, $6, $7)`,
+                [chapterRow.id, ch.topic, q.prompt, JSON.stringify(q.options), q.correctOptionIndex, q.explanation, chSkillId]
               );
+            } else if (!existsQ.rows[0].skill_id && chSkillId) {
+              await tx.query(`UPDATE questions SET skill_id = $1 WHERE id = $2`, [chSkillId, existsQ.rows[0].id]);
             }
           }
         }
       }
     }
 
-    // Seed Maths Aptitude question bank idempotently
+    // 4. Seed Maths Aptitude questions + link skill_id
     for (const q of MATHS_APTITUDE_QUESTIONS) {
+      const qSkillId = skillIdByAlias.get(normalizeAlias(q.topic)) || null;
       const existsApt = await tx.query(
-        `SELECT id FROM questions WHERE test_type = 'aptitude' AND chapter_id IS NULL AND prompt = $1 LIMIT 1`,
+        `SELECT id, skill_id FROM questions WHERE test_type = 'aptitude' AND chapter_id IS NULL AND prompt = $1 LIMIT 1`,
         [q.prompt]
       );
       if (existsApt.rows.length === 0) {
         await tx.query(
-          `INSERT INTO questions (test_type, chapter_id, topic, prompt, options, correct_option_index, explanation)
-           VALUES ('aptitude', NULL, $1, $2, $3::jsonb, $4, $5)`,
-          [q.topic, q.prompt, JSON.stringify(q.options), q.correctOptionIndex, q.explanation]
+          `INSERT INTO questions (test_type, chapter_id, topic, prompt, options, correct_option_index, explanation, skill_id)
+           VALUES ('aptitude', NULL, $1, $2, $3::jsonb, $4, $5, $6)`,
+          [q.topic, q.prompt, JSON.stringify(q.options), q.correctOptionIndex, q.explanation, qSkillId]
         );
+      } else if (!existsApt.rows[0].skill_id && qSkillId) {
+        await tx.query(`UPDATE questions SET skill_id = $1 WHERE id = $2`, [qSkillId, existsApt.rows[0].id]);
+      }
+    }
+
+    // 5. Seed Target Roles & Role Skill Requirements (all marked is_sample = TRUE)
+    const roleIdBySlug = new Map();
+    for (const roleDef of TARGET_ROLES_SEED) {
+      const roleRes = await tx.query(
+        `INSERT INTO target_roles (slug, name, description, is_sample)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (slug) DO UPDATE SET
+           name = EXCLUDED.name,
+           description = EXCLUDED.description,
+           is_sample = EXCLUDED.is_sample
+         RETURNING id`,
+        [roleDef.slug, roleDef.name, roleDef.description, roleDef.isSample]
+      );
+      const roleId = roleRes.rows[0].id;
+      roleIdBySlug.set(roleDef.slug, roleId);
+
+      for (const reqItem of roleDef.requirements) {
+        const sId = skillIdBySlug.get(reqItem.skillSlug);
+        if (!sId) continue;
+        await tx.query(
+          `INSERT INTO role_skill_requirements (target_role_id, skill_id, required_score, is_sample)
+           VALUES ($1, $2, $3, TRUE)
+           ON CONFLICT (target_role_id, skill_id) DO UPDATE SET
+             required_score = EXCLUDED.required_score,
+             is_sample = TRUE`,
+          [roleId, sId, reqItem.requiredScore]
+        );
+      }
+    }
+
+    // 6. Seed 1 Sample Mentor & Sample Students + Sample Test Attempts (is_sample = TRUE)
+    let mentorId = null;
+    const existingMentor = await tx.query('SELECT id FROM users WHERE email = $1', [
+      SAMPLE_MENTOR_SEED.email
+    ]);
+    if (existingMentor.rows.length > 0) {
+      mentorId = existingMentor.rows[0].id;
+    } else {
+      const mentorHash = await bcrypt.hash(SAMPLE_MENTOR_SEED.password, 10);
+      const insMentor = await tx.query(
+        `INSERT INTO users (name, email, auid, password_hash, role, email_verified, is_sample)
+         VALUES ($1, $2, $3, $4, 'mentor', TRUE, TRUE)
+         RETURNING id`,
+        [SAMPLE_MENTOR_SEED.name, SAMPLE_MENTOR_SEED.email, SAMPLE_MENTOR_SEED.auid, mentorHash]
+      );
+      mentorId = insMentor.rows[0].id;
+    }
+
+    for (const stu of SAMPLE_STUDENTS_SEED) {
+      const roleId = roleIdBySlug.get(stu.targetRoleSlug) || null;
+      const existingStu = await tx.query('SELECT id FROM users WHERE email = $1', [stu.email]);
+
+      let studentId;
+      let isNewStudent = false;
+      if (existingStu.rows.length > 0) {
+        studentId = existingStu.rows[0].id;
+      } else {
+        isNewStudent = true;
+        const stuHash = await bcrypt.hash(stu.password, 10);
+        const insStu = await tx.query(
+          `INSERT INTO users (
+             name, email, auid, password_hash, role, email_verified,
+             domain_id, target_role_id, last_activity_at, is_sample
+           )
+           VALUES ($1, $2, $3, $4, 'student', TRUE, $5, $6, NOW() - ($7 || ' days')::interval, TRUE)
+           RETURNING id`,
+          [stu.name, stu.email, stu.auid, stuHash, pythonId, roleId, String(stu.inactiveDaysAgo)]
+        );
+        studentId = insStu.rows[0].id;
+      }
+
+      if (stu.assignedToSampleMentor && mentorId) {
+        await tx.query(
+          `INSERT INTO mentor_students (mentor_id, student_id, is_sample)
+           VALUES ($1, $2, TRUE)
+           ON CONFLICT (mentor_id, student_id) DO NOTHING`,
+          [mentorId, studentId]
+        );
+      }
+
+      // Only populate sample progress & attempts when creating the sample student for the first time
+      if (isNewStudent && pythonId && pythonChaptersInOrder.length > 0) {
+        for (let i = 0; i < pythonChaptersInOrder.length; i += 1) {
+          const ch = pythonChaptersInOrder[i];
+          const shouldUnlockFirst = i === 0;
+          await tx.query(
+            `INSERT INTO user_chapter_progress (user_id, chapter_id, is_unlocked, unlocked_at)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (user_id, chapter_id) DO NOTHING`,
+            [studentId, ch.id, shouldUnlockFirst, shouldUnlockFirst ? new Date() : null]
+          );
+        }
+
+        for (const att of stu.attempts) {
+          const ch = pythonChaptersInOrder[att.chapterOrderInTrack - 1];
+          if (!ch) continue;
+          const totalQuestions = 10;
+          const correctAnswers = Math.round((att.scorePercentage / 100) * totalQuestions);
+          const passed = att.scorePercentage >= ch.pass_percentage;
+
+          await tx.query(
+            `INSERT INTO test_attempts (
+               user_id, test_type, domain_id, chapter_id, topic,
+               question_ids, answers, total_questions, correct_answers, score_percentage,
+               passed, pass_mark, status, time_limit_seconds,
+               started_at, expires_at, submitted_at, attempt_date, is_sample
+             )
+             VALUES (
+               $1, 'chapter', $2, $3, $4,
+               '[]'::jsonb, '{}'::jsonb, $5, $6, $7,
+               $8, $9, 'submitted', $10,
+               NOW() - ($11 || ' days')::interval,
+               NOW() - ($11 || ' days')::interval + INTERVAL '10 minutes',
+               NOW() - ($11 || ' days')::interval,
+               NOW() - ($11 || ' days')::interval,
+               TRUE
+             )`,
+            [
+              studentId,
+              pythonId,
+              ch.id,
+              ch.topic,
+              totalQuestions,
+              correctAnswers,
+              att.scorePercentage,
+              passed,
+              ch.pass_percentage,
+              ch.time_limit_seconds,
+              String(att.daysAgo)
+            ]
+          );
+
+          await tx.query(
+            `UPDATE user_chapter_progress
+             SET is_unlocked = TRUE,
+                 attempts_used = attempts_used + 1,
+                 best_score = GREATEST(best_score, $1),
+                 is_passed = is_passed OR $2,
+                 unlocked_at = COALESCE(unlocked_at, NOW() - ($3 || ' days')::interval),
+                 passed_at = CASE WHEN $2 AND passed_at IS NULL THEN NOW() - ($3 || ' days')::interval ELSE passed_at END
+             WHERE user_id = $4 AND chapter_id = $5`,
+            [att.scorePercentage, passed, String(att.daysAgo), studentId, ch.id]
+          );
+
+          if (passed && att.chapterOrderInTrack < pythonChaptersInOrder.length) {
+            const nextCh = pythonChaptersInOrder[att.chapterOrderInTrack];
+            await tx.query(
+              `UPDATE user_chapter_progress
+               SET is_unlocked = TRUE,
+                   unlocked_at = COALESCE(unlocked_at, NOW() - ($1 || ' days')::interval)
+               WHERE user_id = $2 AND chapter_id = $3`,
+              [String(att.daysAgo), studentId, nextCh.id]
+            );
+          }
+
+          if (ch.skill_id) {
+            const status = att.scorePercentage >= 70 ? 'proficient' : 'in_progress';
+            await tx.query(
+              `INSERT INTO user_skills (user_id, skill_id, status, score, attempts_count, last_assessed_at, updated_at)
+               VALUES ($1, $2, $3, $4, 1, NOW() - ($5 || ' days')::interval, NOW())
+               ON CONFLICT (user_id, skill_id) DO UPDATE SET
+                 score = EXCLUDED.score,
+                 status = EXCLUDED.status,
+                 attempts_count = user_skills.attempts_count + 1,
+                 last_assessed_at = EXCLUDED.last_assessed_at,
+                 updated_at = NOW()`,
+              [studentId, ch.skill_id, status, att.scorePercentage, String(att.daysAgo)]
+            );
+          }
+        }
       }
     }
   });
@@ -160,7 +412,12 @@ if (process.argv[1] && process.argv[1].endsWith('seed.js')) {
           (SELECT COUNT(*)::int FROM levels) AS levels,
           (SELECT COUNT(*)::int FROM chapters) AS chapters,
           (SELECT COUNT(*)::int FROM questions WHERE test_type = 'chapter') AS chapter_questions,
-          (SELECT COUNT(*)::int FROM questions WHERE test_type = 'aptitude') AS aptitude_questions`
+          (SELECT COUNT(*)::int FROM questions WHERE test_type = 'aptitude') AS aptitude_questions,
+          (SELECT COUNT(*)::int FROM skills) AS skills,
+          (SELECT COUNT(*)::int FROM skill_synonyms) AS skill_synonyms,
+          (SELECT COUNT(*)::int FROM target_roles) AS target_roles,
+          (SELECT COUNT(*)::int FROM users WHERE is_sample = TRUE) AS sample_users,
+          (SELECT COUNT(*)::int FROM test_attempts WHERE is_sample = TRUE) AS sample_attempts`
       );
       console.log('Seed completed:', counts.rows[0]);
       await closeDb();

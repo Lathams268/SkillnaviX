@@ -77,7 +77,7 @@ export function createSubjectsRouter() {
       }
 
       await query(
-        'UPDATE users SET domain_id = $1, updated_at = NOW() WHERE id = $2',
+        'UPDATE users SET domain_id = $1, last_activity_at = NOW(), updated_at = NOW() WHERE id = $2',
         [subjectId, req.user.id]
       );
 

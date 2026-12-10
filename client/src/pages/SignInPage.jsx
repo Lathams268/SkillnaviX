@@ -31,7 +31,11 @@ export function SignInPage() {
         password
       });
       establishSession(data.token, data.user);
-      navigate(data.user.selectedSubjectId ? '/roadmap' : '/subjects', { replace: true });
+      if (data.user.role === 'mentor') {
+        navigate('/mentor', { replace: true });
+      } else {
+        navigate(data.user.selectedSubjectId ? '/dashboard' : '/subjects', { replace: true });
+      }
     } catch (err) {
       if (err.code === 'ACCOUNT_NOT_VERIFIED') {
         navigate('/otp', { state: { identifier: identifier.trim() } });

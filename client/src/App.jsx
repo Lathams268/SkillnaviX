@@ -10,6 +10,12 @@ import { LearnPage } from './pages/LearnPage.jsx';
 import { TestPage } from './pages/TestPage.jsx';
 import { ResultPage } from './pages/ResultPage.jsx';
 import { AptitudePage } from './pages/AptitudePage.jsx';
+import { DashboardPage } from './pages/DashboardPage.jsx';
+import { SkillGapPage } from './pages/SkillGapPage.jsx';
+import { StudyPlanPage } from './pages/StudyPlanPage.jsx';
+import { ProgressPage } from './pages/ProgressPage.jsx';
+import { NotificationsPage } from './pages/NotificationsPage.jsx';
+import { MentorPage } from './pages/MentorPage.jsx';
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -30,8 +36,19 @@ function GuestOnlyRoute({ children }) {
   const { user, loading } = useAuth();
   if (loading) return null;
   if (user) {
-    return <Navigate to={user.selectedSubjectId ? '/roadmap' : '/subjects'} replace />;
+    if (user.role === 'mentor') {
+      return <Navigate to="/mentor" replace />;
+    }
+    return <Navigate to={user.selectedSubjectId ? '/dashboard' : '/subjects'} replace />;
   }
+  return children;
+}
+
+function MentorOnlyRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <Navigate to="/signin" replace />;
+  if (user.role !== 'mentor') return <Navigate to="/dashboard" replace />;
   return children;
 }
 
@@ -107,6 +124,54 @@ export function App() {
                 <ProtectedRoute>
                   <AptitudePage />
                 </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/dashboard"
+              element={
+                <ProtectedRoute>
+                  <DashboardPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/skill-gap"
+              element={
+                <ProtectedRoute>
+                  <SkillGapPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/study-plan"
+              element={
+                <ProtectedRoute>
+                  <StudyPlanPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/progress"
+              element={
+                <ProtectedRoute>
+                  <ProgressPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/notifications"
+              element={
+                <ProtectedRoute>
+                  <NotificationsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/mentor"
+              element={
+                <MentorOnlyRoute>
+                  <MentorPage />
+                </MentorOnlyRoute>
               }
             />
             <Route path="*" element={<Navigate to="/signin" replace />} />
