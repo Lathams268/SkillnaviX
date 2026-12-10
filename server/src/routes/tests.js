@@ -12,11 +12,13 @@ import {
 
 export const SECURITY_POLICY = {
   noScreenshotsNotice:
-    'Screenshots, screen capture, copying, pasting, and tab switching are not allowed during tests. All focus losses are logged.',
+    'Screenshots, screen capture, copying, pasting, and tab switching are not allowed during tests. Android enforces secure window blocking (FLAG_SECURE); iOS screenshot attempts are detected, flagged, and warned.',
   detectTabSwitchAndBlur: true,
   disableCopyPasteAndRightClick: true,
   singleActiveSession: true,
-  screenshotBlockingFlag: true
+  screenshotBlockingFlag: true,
+  androidSecureWindowFlag: true,
+  iosScreenshotDetectionFlag: true
 };
 
 const idParamSchema = z.coerce.number().int().positive();
@@ -28,7 +30,10 @@ const proctoringEventSchema = z.object({
     'copy_attempt',
     'paste_attempt',
     'right_click',
-    'screenshot_shortcut'
+    'screenshot_shortcut',
+    'ios_screenshot_detected',
+    'android_secure_flag_enabled',
+    'android_secure_flag_error'
   ]),
   details: z.string().max(240).optional()
 });
@@ -547,6 +552,8 @@ export function createTestsRouter() {
       const attemptId = parsedAttempt.data;
       const { eventType, details } = parsed.data;
       const isFocusViolation = eventType === 'tab_switch' || eventType === 'window_blur';
+      const isScreenshotViolation =
+        eventType === 'ios_screenshot_detected' || eventType === 'screenshot_shortcut';
 
       const eventEntry = {
         eventType,
@@ -557,10 +564,19 @@ export function createTestsRouter() {
       const updated = await query(
         `UPDATE test_attempts
          SET proctoring_events = COALESCE(proctoring_events, '[]'::jsonb) || $1::jsonb,
-             tab_switch_count = tab_switch_count + $2
-         WHERE id = $3 AND user_id = $4 AND status = 'in_progress'
-         RETURNING id, tab_switch_count`,
-        [JSON.stringify([eventEntry]), isFocusViolation ? 1 : 0, attemptId, req.user.id]
+             tab_switch_count = tab_switch_count + $2,
+             screenshot_flagged = screenshot_flagged OR $3,
+             screenshot_flag_count = screenshot_flag_count + $4
+         WHERE id = $5 AND user_id = $6 AND status = 'in_progress'
+         RETURNING id, tab_switch_count, screenshot_flagged, screenshot_flag_count`,
+        [
+          JSON.stringify([eventEntry]),
+          isFocusViolation ? 1 : 0,
+          isScreenshotViolation,
+          isScreenshotViolation ? 1 : 0,
+          attemptId,
+          req.user.id
+        ]
       );
 
       if (updated.rows.length === 0) {
@@ -573,9 +589,18 @@ export function createTestsRouter() {
       return res.json({
         recorded: true,
         tabSwitchCount: updated.rows[0].tab_switch_count,
-        warning: isFocusViolation
-          ? 'Tab switch or window blur detected and logged for this test attempt.'
-          : 'Restricted action blocked and logged.'
+        screenshotFlagged: Boolean(updated.rows[0].screenshot_flagged),
+        screenshotFlagCount: updated.rows[0].screenshot_flag_count || 0,
+        warning:
+          eventType === 'ios_screenshot_detected'
+            ? 'WARNING: Screenshot detected on iOS. This attempt has been flagged for academic integrity review.'
+            : isScreenshotViolation
+              ? 'WARNING: Screenshot shortcut blocked and flagged on this test attempt.'
+              : isFocusViolation
+                ? 'Tab switch or window blur detected and logged for this test attempt.'
+                : eventType === 'android_secure_flag_enabled'
+                  ? 'Android secure window protection (FLAG_SECURE) is active.'
+                  : 'Restricted action blocked and logged.'
       });
     } catch (err) {
       return next(err);

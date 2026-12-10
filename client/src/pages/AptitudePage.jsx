@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Calculator, Lock, Unlock, ShieldAlert, Clock, AlertCircle } from 'lucide-react';
+import { Calculator, Lock, Unlock, ShieldAlert, Clock, AlertCircle, BookOpen } from 'lucide-react';
 import { api } from '../api.js';
+import { MarkdownNoteView } from '../components/MarkdownNoteView.jsx';
 
 export function AptitudePage() {
   const navigate = useNavigate();
   const [roadmap, setRoadmap] = useState(null);
   const [history, setHistory] = useState([]);
+  const [aptitudeNotes, setAptitudeNotes] = useState([]);
+  const [openNoteId, setOpenNoteId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
@@ -14,11 +17,12 @@ export function AptitudePage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.get('/roadmap'), api.get('/tests/history')])
-      .then(([rmData, histData]) => {
+    Promise.all([api.get('/roadmap'), api.get('/tests/history'), api.get('/notes/aptitude')])
+      .then(([rmData, histData, notesData]) => {
         if (!active) return;
         setRoadmap(rmData.roadmap);
         setHistory((histData.attempts || []).filter((a) => a.testType === 'aptitude'));
+        setAptitudeNotes(notesData.notes || []);
       })
       .catch((err) => {
         if (!active) return;
@@ -165,6 +169,57 @@ export function AptitudePage() {
           </div>
         </div>
       </div>
+
+      {aptitudeNotes.length > 0 && (
+        <section className="card" style={{ marginBottom: '1.5rem' }}>
+          <h2 style={{ marginTop: 0, fontSize: '1.15rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+            <BookOpen size={19} color="#356081" /> Approved Aptitude Study Notes (Formulas, Shortcuts &amp; Solved Problems)
+          </h2>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+            {aptitudeNotes.map((note) => {
+              const isOpen = openNoteId === note.id;
+              return (
+                <div
+                  key={note.id}
+                  style={{
+                    border: '1px solid var(--border)',
+                    borderRadius: '10px',
+                    padding: '0.85rem 1rem',
+                    background: 'var(--surface-muted)'
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setOpenNoteId(isOpen ? null : note.id)}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      fontFamily: 'inherit',
+                      fontSize: '0.98rem',
+                      fontWeight: 700,
+                      color: 'var(--text)',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <span>{note.topicTitle}</span>
+                    <span className="badge badge-success">{isOpen ? 'Hide Note' : 'Read Note'}</span>
+                  </button>
+                  {isOpen && (
+                    <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid var(--border)' }}>
+                      <MarkdownNoteView markdown={note.contentMarkdown} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <section className="card">
         <h2 style={{ marginTop: 0, fontSize: '1.15rem' }}>Saved Maths Aptitude Scores</h2>

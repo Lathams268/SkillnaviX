@@ -46,3 +46,26 @@ export function decryptJson(token) {
   ]);
   return JSON.parse(decrypted.toString('utf8'));
 }
+
+export function encryptBuffer(buf) {
+  const key = getAesKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const input = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf || ''), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(input), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptBuffer(token) {
+  if (!token || typeof token !== 'string') return Buffer.alloc(0);
+  const parts = token.split(':');
+  if (parts.length !== 4 || parts[0] !== 'v1') {
+    throw new Error('Invalid encrypted buffer format.');
+  }
+  const [, ivHex, tagHex, dataHex] = parts;
+  const key = getAesKey();
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  return Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]);
+}

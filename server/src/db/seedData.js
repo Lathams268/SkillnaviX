@@ -1,3 +1,5 @@
+import { PYTHON_FUNDAMENTALS_LESSON } from '../content/pythonFundamentalsLesson.js';
+
 export const SUBJECTS_SEED = [
   {
     slug: 'python',
@@ -144,15 +146,7 @@ export const PYTHON_CURRICULUM = [
             duration: '12 min'
           }
         ],
-        notesMarkdown: `### Key Takeaways
-- **Dynamic Typing**: Variables bind names to objects at runtime (\`x = 42\`, \`type(x)\` returns \`<class 'int'>\`).
-- **Indentation**: Python uses 4-space indentation to define code blocks instead of curly braces.
-- **Immutable vs Mutable Primitives**: \`int\`, \`float\`, \`str\`, \`bool\`, and \`tuple\` are immutable.
-- **Control Flow**:
-  - \`if / elif / else\` evaluates truthiness. Empty sequences (\`""\`, \`[]\`, \`{}\`), \`0\`, and \`None\` are falsy.
-  - \`for item in iterable:\` loops over sequences; \`range(start, stop, step)\` excludes \`stop\`.
-  - \`break\` exits the nearest loop; \`continue\` skips to the next iteration; loop \`else:\` runs only if the loop did **not** exit via \`break\`.
-- **Identity vs Equality**: Use \`==\` for value equality and \`is\` for object identity (especially \`x is None\`).`,
+        notesMarkdown: PYTHON_FUNDAMENTALS_LESSON,
         questions: [
           {
             prompt: 'What is the output of: print(type(10 / 2)) in Python 3?',

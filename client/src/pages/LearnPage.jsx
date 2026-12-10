@@ -11,43 +11,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { api } from '../api.js';
-
-function renderInlineCodeAndBold(text) {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return <code key={idx}>{part.slice(1, -1)}</code>;
-    }
-    if (part.startsWith('**') && part.endsWith('**')) {
-      return <strong key={idx}>{part.slice(2, -2)}</strong>;
-    }
-    return part;
-  });
-}
-
-function SimpleNotesView({ markdown }) {
-  const lines = String(markdown || '').split('\n');
-  return (
-    <div className="notes-box">
-      {lines.map((line, i) => {
-        const trimmed = line.trim();
-        if (!trimmed) return null;
-        if (trimmed.startsWith('### ')) {
-          return <h3 key={i}>{trimmed.slice(4)}</h3>;
-        }
-        if (trimmed.startsWith('- ')) {
-          return (
-            <div key={i} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.45rem' }}>
-              <span>•</span>
-              <div>{renderInlineCodeAndBold(trimmed.slice(2))}</div>
-            </div>
-          );
-        }
-        return <p key={i}>{renderInlineCodeAndBold(trimmed)}</p>;
-      })}
-    </div>
-  );
-}
+import { MarkdownNoteView } from '../components/MarkdownNoteView.jsx';
 
 export function LearnPage() {
   const { chapterId } = useParams();
@@ -188,10 +152,19 @@ export function LearnPage() {
 
       {/* Chapter Notes */}
       <section className="card" style={{ marginBottom: '1.25rem' }}>
-        <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: 0, fontSize: '1.15rem' }}>
-          <FileText size={20} color="#2563eb" /> Study Notes — {chapter.topic}
-        </h2>
-        <SimpleNotesView markdown={chapter.notesMarkdown} />
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+          <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0, fontSize: '1.15rem' }}>
+            <FileText size={20} color="#356081" /> Study Notes — {chapter.topic}
+          </h2>
+          {chapter.approvedStudyNote && (
+            <span className="badge badge-success">
+              {chapter.approvedStudyNote.sourceType === 'handwritten'
+                ? 'Hand-Written Full Lesson'
+                : 'Reviewed & Approved Lesson'}
+            </span>
+          )}
+        </div>
+        <MarkdownNoteView markdown={chapter.notesMarkdown} />
       </section>
 
       {/* Chapter Test Gate CTA */}

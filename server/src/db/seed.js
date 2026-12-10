@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { initSchema, query, withTransaction, closeDb } from './index.js';
 import { SUBJECTS_SEED, PYTHON_CURRICULUM, MATHS_APTITUDE_QUESTIONS } from './seedData.js';
+import { PYTHON_FUNDAMENTALS_LESSON } from '../content/pythonFundamentalsLesson.js';
 import {
   SKILLS_SEED,
   TARGET_ROLES_SEED,
@@ -15,6 +16,11 @@ import {
   SAMPLE_STUDENT_PHASE4_UPDATES,
   SAMPLE_TPO_SEED
 } from './seedPhase4Data.js';
+import {
+  CURATED_COURSES_SEED,
+  SAMPLE_COMPANY_USER_SEED,
+  SAMPLE_STUDENT_PHASE5_OPT_IN
+} from './seedPhase5Data.js';
 
 function normalizeAlias(text) {
   return String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -35,6 +41,13 @@ export async function seedDatabase({ reset = false } = {}) {
 
   await withTransaction(async (tx) => {
     if (reset) {
+      await tx.query('DELETE FROM study_notes');
+      await tx.query('DELETE FROM anonymous_usage_events');
+      await tx.query('DELETE FROM pilot_feedback');
+      await tx.query('DELETE FROM company_contact_requests');
+      await tx.query('DELETE FROM student_resumes');
+      await tx.query('DELETE FROM user_course_completions');
+      await tx.query('DELETE FROM courses');
       await tx.query('DELETE FROM doubt_chat_messages');
       await tx.query('DELETE FROM job_sync_runs');
       await tx.query('DELETE FROM job_listing_skills');
@@ -216,6 +229,46 @@ export async function seedDatabase({ reset = false } = {}) {
           );
           const chapterRow = chRes.rows[0];
           pythonChaptersInOrder.push(chapterRow);
+
+          // Seed the hand-written full lesson for Python Fundamentals into study_notes (approved)
+          // while leaving all other chapters/domains/aptitude topics ready for future AI generation.
+          if (ch.topic === 'Python Fundamentals' && ch.notesMarkdown === PYTHON_FUNDAMENTALS_LESSON) {
+            const topicKey = `chapter:${chapterRow.id}`;
+            await tx.query(
+              `INSERT INTO study_notes (
+                 section_type, domain_id, chapter_id, topic_key, topic_title,
+                 status, content_markdown, verification_report, model_name,
+                 source_type, lesson_format, is_original, review_notes, reviewed_at, updated_at
+               )
+               VALUES (
+                 'domain', $1, $2, $3, $4,
+                 'approved', $5, $6::jsonb, 'handwritten',
+                 'handwritten', 'full_lesson', TRUE, 'Hand-written and Python-verified full lesson.', NOW(), NOW()
+               )
+               ON CONFLICT (topic_key) DO UPDATE SET
+                 topic_title = EXCLUDED.topic_title,
+                 content_markdown = EXCLUDED.content_markdown,
+                 verification_report = EXCLUDED.verification_report,
+                 source_type = 'handwritten',
+                 lesson_format = 'full_lesson',
+                 updated_at = NOW()
+               WHERE study_notes.source_type = 'handwritten'`,
+              [
+                pythonId,
+                chapterRow.id,
+                topicKey,
+                ch.title,
+                ch.notesMarkdown,
+                JSON.stringify({
+                  passed: true,
+                  lessonFormat: 'full_lesson',
+                  sourceType: 'handwritten',
+                  conceptsCount: 4,
+                  missingSections: []
+                })
+              ]
+            );
+          }
 
           for (const q of ch.questions) {
             const existsQ = await tx.query(
@@ -710,6 +763,75 @@ export async function seedDatabase({ reset = false } = {}) {
         );
       }
     }
+
+    // 9. Phase 5 Growth Seed: curated courses, 1 demo company user, and sample student opt-in defaults
+    for (const course of CURATED_COURSES_SEED) {
+      const skillId = skillIdBySlug.get(course.skillSlug);
+      if (!skillId) continue;
+      await tx.query(
+        `INSERT INTO courses (
+           slug, skill_id, title, provider, official_url, is_free, has_certificate,
+           cost_inr, rating, level, level_order, duration_hours, description, is_sample
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, TRUE)
+         ON CONFLICT (slug) DO UPDATE SET
+           skill_id = EXCLUDED.skill_id,
+           title = EXCLUDED.title,
+           provider = EXCLUDED.provider,
+           official_url = EXCLUDED.official_url,
+           is_free = EXCLUDED.is_free,
+           has_certificate = EXCLUDED.has_certificate,
+           cost_inr = EXCLUDED.cost_inr,
+           rating = EXCLUDED.rating,
+           level = EXCLUDED.level,
+           level_order = EXCLUDED.level_order,
+           duration_hours = EXCLUDED.duration_hours,
+           description = EXCLUDED.description`,
+        [
+          course.slug,
+          skillId,
+          course.title,
+          course.provider,
+          course.officialUrl,
+          Boolean(course.isFree),
+          Boolean(course.hasCertificate),
+          Number(course.costInr || 0),
+          Number(course.rating || 4.5),
+          course.level,
+          Number(course.levelOrder || 1),
+          Number(course.durationHours || 10),
+          course.description || ''
+        ]
+      );
+    }
+
+    const existingCompany = await tx.query('SELECT id FROM users WHERE email = $1', [
+      SAMPLE_COMPANY_USER_SEED.email
+    ]);
+    if (existingCompany.rows.length === 0) {
+      const companyHash = await bcrypt.hash(SAMPLE_COMPANY_USER_SEED.password, 10);
+      await tx.query(
+        `INSERT INTO users (name, company_name, email, auid, password_hash, role, email_verified, is_sample)
+         VALUES ($1, $2, $3, $4, $5, 'company', TRUE, TRUE)`,
+        [
+          SAMPLE_COMPANY_USER_SEED.name,
+          SAMPLE_COMPANY_USER_SEED.companyName,
+          SAMPLE_COMPANY_USER_SEED.email,
+          SAMPLE_COMPANY_USER_SEED.auid,
+          companyHash
+        ]
+      );
+    }
+
+    for (const opt of SAMPLE_STUDENT_PHASE5_OPT_IN) {
+      await tx.query(
+        `UPDATE users
+         SET company_opt_in = CASE WHEN company_opt_in_updated_at IS NULL THEN $1 ELSE company_opt_in END,
+             company_opt_in_updated_at = COALESCE(company_opt_in_updated_at, NOW())
+         WHERE email = $2 AND is_sample = TRUE`,
+        [opt.companyOptIn, opt.email]
+      );
+    }
   });
 }
 
@@ -733,7 +855,8 @@ if (process.argv[1] && process.argv[1].endsWith('seed.js')) {
           (SELECT COUNT(*)::int FROM companies WHERE is_sample = TRUE) AS sample_companies,
           (SELECT COUNT(*)::int FROM company_roles WHERE is_sample = TRUE) AS sample_company_roles,
           (SELECT COUNT(*)::int FROM curated_recruiters) AS curated_recruiters,
-          (SELECT COUNT(*)::int FROM job_listings) AS job_listings`
+          (SELECT COUNT(*)::int FROM job_listings) AS job_listings,
+          (SELECT COUNT(*)::int FROM courses) AS courses`
       );
       console.log('Seed completed:', counts.rows[0]);
       await closeDb();

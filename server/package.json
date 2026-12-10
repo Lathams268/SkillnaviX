@@ -8,6 +8,8 @@
     "dev": "node --watch src/index.js",
     "migrate": "node src/db/migrate.js",
     "seed": "node src/db/seed.js",
+    "generate:notes": "node scripts/generate-study-notes.js",
+    "backup": "node scripts/backup-db.js",
     "test": "node --test tests"
   },
   "dependencies": {
@@ -19,6 +21,7 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
+    "nodemailer": "^10.6.6",
     "pg": "^8.13.3",
     "skillnavix": "file:..",
     "zod": "^3.24.1"

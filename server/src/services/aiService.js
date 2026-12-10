@@ -459,3 +459,156 @@ export async function analyzeFailureReview(
     fixPlan: parsed.data.fixPlan
   };
 }
+
+/**
+ * Analyses a voice interview transcript for filler words, grammar quality, and clarity.
+ */
+export function analyzeTranscriptSpeech(transcriptText) {
+  const text = String(transcriptText || '').trim();
+  const words = text.split(/\s+/).filter(Boolean);
+  const wordCount = words.length;
+  const fillerWords = detectFillerWords(text);
+  const hasPunctuation = /[.!?]$/.test(text);
+  const startsUpper = /^[A-Z]/.test(text);
+
+  const clarityScore = Math.max(
+    1,
+    Math.min(
+      10,
+      4 +
+        (wordCount >= 12 ? 2 : wordCount >= 5 ? 1 : 0) +
+        (wordCount >= 25 ? 2 : 0) +
+        (hasPunctuation ? 1 : 0) +
+        (startsUpper ? 1 : 0) -
+        fillerWords.length
+    )
+  );
+
+  let grammarFeedback = 'Clear, well-structured spoken response.';
+  if (wordCount < 6) {
+    grammarFeedback = 'Very brief answer. Expand with a full sentence and concrete example.';
+  } else if (fillerWords.length > 0) {
+    grammarFeedback = `Detected filler words (${fillerWords.join(', ')}). Pause briefly instead of using fillers.`;
+  } else if (!hasPunctuation || !startsUpper) {
+    grammarFeedback = 'Readable transcript; try structuring answers into clear opening, explanation, and example sentences.';
+  }
+
+  return {
+    wordCount,
+    fillerWords,
+    grammarFeedback,
+    clarityScore
+  };
+}
+
+/**
+ * Phase 6 Voice Interview Speech-to-Text:
+ * Transcribes transient audio in memory and zeroes/deletes the raw audio buffer immediately
+ * in a finally block. Raw audio is NEVER written to disk or PostgreSQL.
+ */
+export async function transcribeVoiceAnswerAndPurge(
+  { audioBase64 = null, mimeType = 'audio/webm', transcriptText = null },
+  { fetchImpl = fetch } = {}
+) {
+  const runtime = getAiRuntimeInfo();
+  let audioBuffer = null;
+
+  try {
+    let transcript = String(transcriptText || '').trim();
+
+    if (!transcript && audioBase64) {
+      const cleanedB64 = String(audioBase64).replace(/^data:[^;]+;base64,/, '');
+      audioBuffer = Buffer.from(cleanedB64, 'base64');
+      if (audioBuffer.length === 0) {
+        throw new AiServiceError('Empty audio payload received.', 400, 'EMPTY_AUDIO');
+      }
+      if (audioBuffer.length > 5 * 1024 * 1024) {
+        throw new AiServiceError('Audio clip exceeds 5 MB limit.', 400, 'AUDIO_TOO_LARGE');
+      }
+
+      if (runtime.aiMode === 'mock') {
+        transcript =
+          `[${DEMO_MODE_LABEL}] Transcribed voice response: For this engineering problem, I first identify the core data structure and time complexity, then test edge cases with concrete examples.`;
+      } else {
+        const apiKey = (process.env.LLM_API_KEY || config.llmApiKey || '').trim();
+        const provider = (
+          process.env.LLM_PROVIDER || (apiKey.startsWith('AIza') ? 'gemini' : config.llmProvider)
+        ).toLowerCase();
+
+        if (provider === 'gemini') {
+          const model = process.env.LLM_MODEL || 'gemini-2.5-flash';
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const res = await fetchImpl(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: 'Transcribe the spoken English interview answer verbatim, preserving filler words like um, uh, like, basically. Output only the plain transcript text.'
+                    },
+                    {
+                      inlineData: {
+                        mimeType: mimeType || 'audio/webm',
+                        data: audioBuffer.toString('base64')
+                      }
+                    }
+                  ]
+                }
+              ],
+              generationConfig: { temperature: 0 }
+            })
+          });
+          if (!res.ok) {
+            throw new AiServiceError(SAFE_AI_FALLBACK_MESSAGE, 502, 'STT_UPSTREAM_ERROR');
+          }
+          const data = await res.json();
+          transcript = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+        } else {
+          const baseUrl = (process.env.LLM_BASE_URL || config.llmBaseUrl).replace(/\/+$/, '');
+          const form = new FormData();
+          const blob = new Blob([audioBuffer], { type: mimeType || 'audio/webm' });
+          form.append('file', blob, 'answer.webm');
+          form.append('model', process.env.STT_MODEL || 'whisper-1');
+
+          const res = await fetchImpl(`${baseUrl}/audio/transcriptions`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${apiKey}` },
+            body: form
+          });
+          if (!res.ok) {
+            throw new AiServiceError(SAFE_AI_FALLBACK_MESSAGE, 502, 'STT_UPSTREAM_ERROR');
+          }
+          const data = await res.json();
+          transcript = String(data?.text || '').trim();
+        }
+
+        if (!transcript) {
+          throw new AiServiceError(SAFE_AI_FALLBACK_MESSAGE, 502, 'STT_EMPTY_TRANSCRIPT');
+        }
+      }
+    }
+
+    if (!transcript) {
+      throw new AiServiceError('Provide microphone audio or a voice transcript.', 400, 'TRANSCRIPT_REQUIRED');
+    }
+
+    const speechAnalysis = analyzeTranscriptSpeech(transcript);
+    return {
+      ...runtime,
+      transcript,
+      speechAnalysis,
+      audioDeleted: true,
+      audioStored: false,
+      privacyNote: 'Raw audio was deleted from memory immediately after transcription and was never saved.'
+    };
+  } finally {
+    // Strictly zero out and release transient raw audio buffer immediately
+    if (audioBuffer) {
+      audioBuffer.fill(0);
+      audioBuffer = null;
+    }
+  }
+}

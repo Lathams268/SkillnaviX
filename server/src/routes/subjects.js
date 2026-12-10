@@ -6,6 +6,7 @@ import {
   buildRoadmapForUser,
   ensureSubjectProgressInitialized
 } from '../services/roadmapService.js';
+import { getApprovedStudyNoteForChapter } from '../services/studyNoteService.js';
 
 const selectSubjectSchema = z.object({
   subjectId: z.coerce.number().int().positive('Invalid subjectId')
@@ -183,14 +184,17 @@ export function createSubjectsRouter() {
         });
       }
 
-      const recentAttemptsRes = await query(
-        `SELECT id, topic, score_percentage, passed, status, attempt_date, tab_switch_count
-         FROM test_attempts
-         WHERE user_id = $1 AND chapter_id = $2
-         ORDER BY attempt_date DESC
-         LIMIT 10`,
-        [req.user.id, chapterId]
-      );
+      const [recentAttemptsRes, approvedStudyNote] = await Promise.all([
+        query(
+          `SELECT id, topic, score_percentage, passed, status, attempt_date, tab_switch_count
+           FROM test_attempts
+           WHERE user_id = $1 AND chapter_id = $2
+           ORDER BY attempt_date DESC
+           LIMIT 10`,
+          [req.user.id, chapterId]
+        ),
+        getApprovedStudyNoteForChapter(chapterId)
+      ]);
 
       return res.json({
         chapter: {
@@ -205,7 +209,8 @@ export function createSubjectsRouter() {
           title: ch.title,
           topic: ch.topic,
           summary: ch.summary,
-          notesMarkdown: ch.notes_markdown,
+          notesMarkdown: approvedStudyNote ? approvedStudyNote.contentMarkdown : ch.notes_markdown,
+          approvedStudyNote,
           youtubeReferences: ch.youtube_references,
           testConfig: {
             questionCount: ch.question_count,

@@ -37,12 +37,14 @@ async function upsertUserSkillScore(userId, skillId, score, { incrementAttempts 
   const status = bounded >= 70 ? 'proficient' : bounded > 0 ? 'in_progress' : 'not_started';
 
   await db.query(
-    `INSERT INTO user_skills (user_id, skill_id, status, score, attempts_count, last_assessed_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+    `INSERT INTO user_skills (user_id, skill_id, status, score, attempts_count, is_verified, source, last_assessed_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, TRUE, 'assessment', NOW(), NOW())
      ON CONFLICT (user_id, skill_id) DO UPDATE SET
        status = EXCLUDED.status,
        score = EXCLUDED.score,
        attempts_count = user_skills.attempts_count + $5,
+       is_verified = TRUE,
+       source = 'assessment',
        last_assessed_at = NOW(),
        updated_at = NOW()`,
     [userId, skillId, status, bounded, incrementAttempts ? 1 : 0]
@@ -181,6 +183,8 @@ export async function getUserSkillScores(userId) {
        COALESCE(us.score, 0) AS score,
        COALESCE(us.status, 'not_started') AS status,
        COALESCE(us.attempts_count, 0) AS attempts_count,
+       COALESCE(us.is_verified, FALSE) AS is_verified,
+       COALESCE(us.source, 'assessment') AS source,
        us.last_assessed_at
      FROM skills s
      LEFT JOIN user_skills us ON us.skill_id = s.id AND us.user_id = $1
@@ -198,6 +202,8 @@ export async function getUserSkillScores(userId) {
     score: r.score,
     status: r.status,
     attemptsCount: r.attempts_count,
+    isVerified: Boolean(r.is_verified) && r.score > 0,
+    source: r.source,
     lastAssessedAt: r.last_assessed_at
   }));
 }

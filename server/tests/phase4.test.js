@@ -5,7 +5,6 @@ import request from 'supertest';
 process.env.NODE_ENV = 'test';
 process.env.DB_DRIVER = 'pglite';
 process.env.PGLITE_MEMORY = 'true';
-process.env.EXPOSE_DEV_OTP = 'true';
 process.env.AI_MODE = 'mock';
 
 import { closeDb, query } from '../src/db/index.js';

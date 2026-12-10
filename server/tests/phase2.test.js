@@ -5,14 +5,15 @@ import request from 'supertest';
 process.env.NODE_ENV = 'test';
 process.env.DB_DRIVER = 'pglite';
 process.env.PGLITE_MEMORY = 'true';
-process.env.EXPOSE_DEV_OTP = 'true';
 
 import { closeDb, query } from '../src/db/index.js';
 import { seedDatabase } from '../src/db/seed.js';
 import { createApp } from '../src/app.js';
+import { resetOtpSender, setOtpSender } from '../src/otp.js';
 import { runInactivityCheck } from '../src/services/inactivityJob.js';
 
 let app;
+const sentOtps = new Map();
 
 async function answerTestCorrectly(token, attemptId, questions, { desiredCorrectCount }) {
   const qIds = questions.map((q) => q.id);
@@ -36,13 +37,18 @@ async function answerTestCorrectly(token, attemptId, questions, { desiredCorrect
 
 describe('SkillnaviX Phase 2 Tracking & Mentor API', () => {
   before(async () => {
+    setOtpSender(async (target, otp) => {
+      sentOtps.set(target, otp);
+    });
     await seedDatabase({ reset: true });
     app = createApp({
-      rateLimitOverrides: { loginMax: 100, otpMax: 100 }
+      rateLimitOverrides: { loginMax: 100, otpMax: 100, otpHourlyMax: 100 },
+      otpOptions: { cooldownSeconds: 0, hourlyTargetMax: 50 }
     });
   });
 
   after(async () => {
+    resetOtpSender();
     await closeDb();
   });
 
@@ -58,7 +64,7 @@ describe('SkillnaviX Phase 2 Tracking & Mentor API', () => {
 
     const verify = await request(app).post('/api/auth/otp/verify').send({
       identifier: 'public.student@example.com',
-      otp: signup.body.otp.devOtp
+      otp: sentOtps.get('public.student@example.com')
     });
     assert.equal(verify.status, 200);
     assert.equal(verify.body.user.role, 'student');
@@ -83,7 +89,7 @@ describe('SkillnaviX Phase 2 Tracking & Mentor API', () => {
     });
     const verify = await request(app).post('/api/auth/otp/verify').send({
       identifier: 'tracker@example.com',
-      otp: signup.body.otp.devOtp
+      otp: sentOtps.get('tracker@example.com')
     });
     const token = verify.body.token;
 

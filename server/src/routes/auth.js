@@ -5,9 +5,9 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { query } from '../db/index.js';
 import { requireAuth, signAuthToken } from '../middleware/auth.js';
+import { makeOtp, sendOtp } from '../otp.js';
 import {
   forgotPasswordSchema,
-  generateOtpCode,
   hashOtpCode,
   normalizeEmail,
   normalizeMobile,
@@ -29,6 +29,7 @@ function sanitizeUser(row) {
   return {
     id: row.id,
     fullName: row.name,
+    companyName: row.company_name ?? null,
     email: row.email,
     mobile: row.mobile,
     auid: row.auid,
@@ -38,18 +39,29 @@ function sanitizeUser(row) {
     targetRoleId: row.target_role_id ?? null,
     studyYear: row.study_year ?? null,
     tpoConsent: Boolean(row.tpo_consent),
-    tpoConsentUpdatedAt: row.tpo_consent_updated_at ?? null
+    tpoConsentUpdatedAt: row.tpo_consent_updated_at ?? null,
+    companyOptIn: Boolean(row.company_opt_in),
+    companyOptInUpdatedAt: row.company_opt_in_updated_at ?? null,
+    privacyPolicyAcceptedAt: row.privacy_policy_accepted_at ?? null,
+    privacyPolicyVersion: row.privacy_policy_version ?? null
   };
 }
 
 const updateProfileSchema = z
   .object({
     studyYear: z.coerce.number().int().min(1).max(5).nullable().optional(),
-    tpoConsent: z.boolean().optional()
+    tpoConsent: z.boolean().optional(),
+    companyOptIn: z.boolean().optional()
   })
-  .refine((v) => v.studyYear !== undefined || v.tpoConsent !== undefined, {
-    message: 'Provide studyYear or tpoConsent to update.'
-  });
+  .refine(
+    (v) =>
+      v.studyYear !== undefined ||
+      v.tpoConsent !== undefined ||
+      v.companyOptIn !== undefined,
+    {
+      message: 'Provide studyYear, tpoConsent, or companyOptIn to update.'
+    }
+  );
 
 async function findUserByIdentifier(identifier) {
   const raw = String(identifier || '').trim();
@@ -62,11 +74,18 @@ async function findUserByIdentifier(identifier) {
   }
 
   const mobile = normalizeMobile(raw);
-  const res = await query('SELECT * FROM users WHERE mobile = $1', [mobile]);
+  if (!mobile) return null;
+  const bare10 = /^\+91[6-9]\d{9}$/.test(mobile)
+    ? mobile.slice(3)
+    : /^91[6-9]\d{9}$/.test(mobile)
+      ? mobile.slice(2)
+      : mobile;
+  const variants = Array.from(new Set([mobile, bare10, `+91${bare10}`]));
+  const res = await query('SELECT * FROM users WHERE mobile = ANY($1::text[]) LIMIT 1', [variants]);
   return res.rows[0] || null;
 }
 
-function resolveOtpTarget(user, requestedChannel) {
+function resolveOtpTarget(user, requestedChannel, { purpose = 'signup', identifier = null } = {}) {
   if (requestedChannel === 'email') {
     if (!user.email) {
       return { error: 'No email address is registered on this account.' };
@@ -79,13 +98,33 @@ function resolveOtpTarget(user, requestedChannel) {
     }
     return { channel: 'mobile', target: user.mobile };
   }
-  if (user.email) return { channel: 'email', target: user.email };
-  if (user.mobile) return { channel: 'mobile', target: user.mobile };
+  // If user supplied an explicit identifier on forgot-password / resend, honour that contact type
+  if (identifier) {
+    if (String(identifier).includes('@') && user.email) {
+      return { channel: 'email', target: user.email };
+    }
+    if (!String(identifier).includes('@') && user.mobile) {
+      return { channel: 'mobile', target: user.mobile };
+    }
+  }
+  // On sign up, prefer real mobile when provided; fall back to email
+  if (purpose === 'signup') {
+    if (user.mobile) return { channel: 'mobile', target: user.mobile };
+    if (user.email) return { channel: 'email', target: user.email };
+  } else {
+    if (user.email) return { channel: 'email', target: user.email };
+    if (user.mobile) return { channel: 'mobile', target: user.mobile };
+  }
   return { error: 'No contact method available for OTP delivery.' };
 }
 
-async function issueOtp(user, channel, purpose) {
-  const resolved = resolveOtpTarget(user, channel);
+async function issueOtp(
+  user,
+  channel,
+  purpose,
+  { identifier = null, cooldownSeconds = config.otpResendCooldownSeconds, hourlyTargetMax = config.otpHourlyTargetMax } = {}
+) {
+  const resolved = resolveOtpTarget(user, channel, { purpose, identifier });
   if (resolved.error) {
     const err = new Error(resolved.error);
     err.status = 400;
@@ -93,6 +132,66 @@ async function issueOtp(user, channel, purpose) {
     throw err;
   }
 
+  // 1. Enforce 60-second resend cooldown per contact target
+  if (cooldownSeconds > 0) {
+    const latestRes = await query(
+      `SELECT created_at
+       FROM otp_codes
+       WHERE target = $1 AND purpose = $2
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [resolved.target, purpose]
+    );
+    if (latestRes.rows.length > 0) {
+      const elapsedSeconds = (Date.now() - new Date(latestRes.rows[0].created_at).getTime()) / 1000;
+      if (elapsedSeconds < cooldownSeconds) {
+        const retryAfterSeconds = Math.max(1, Math.ceil(cooldownSeconds - elapsedSeconds));
+        const err = new Error(
+          `Please wait ${retryAfterSeconds} second(s) before requesting another verification code.`
+        );
+        err.status = 429;
+        err.code = 'OTP_RESEND_COOLDOWN';
+        err.retryAfterSeconds = retryAfterSeconds;
+        throw err;
+      }
+    }
+  }
+
+  // 2. Enforce hourly OTP limit per phone number / email address (SMS costs money)
+  if (hourlyTargetMax > 0) {
+    const hourlyRes = await query(
+      `SELECT COUNT(*)::int AS cnt
+       FROM otp_codes
+       WHERE target = $1 AND created_at >= NOW() - INTERVAL '1 hour'`,
+      [resolved.target]
+    );
+    if ((hourlyRes.rows[0]?.cnt || 0) >= hourlyTargetMax) {
+      const err = new Error(
+        'Too many verification codes sent to this mobile/email in the last hour. Please try again later.'
+      );
+      err.status = 429;
+      err.code = 'OTP_HOURLY_LIMIT_EXCEEDED';
+      throw err;
+    }
+  }
+
+  const code = makeOtp();
+  const codeHash = hashOtpCode(code);
+  const expiresAt = new Date(Date.now() + config.otpTtlMinutes * 60 * 1000);
+
+  // 3. Deliver OTP via real SMS / Email BEFORE marking success — never pretend it was sent on failure
+  try {
+    await sendOtp(resolved.target, code);
+  } catch (deliveryErr) {
+    const err = new Error(
+      deliveryErr?.message || 'Could not send verification code. Please try again.'
+    );
+    err.status = 502;
+    err.code = 'OTP_DELIVERY_FAILED';
+    throw err;
+  }
+
+  // Invalidate any previous unconsumed OTPs and persist ONLY the SHA-256 hash
   await query(
     `UPDATE otp_codes
      SET consumed_at = NOW()
@@ -100,21 +199,18 @@ async function issueOtp(user, channel, purpose) {
     [user.id, purpose]
   );
 
-  const code = generateOtpCode();
-  const codeHash = hashOtpCode(code);
-  const expiresAt = new Date(Date.now() + config.otpTtlMinutes * 60 * 1000);
-
   await query(
     `INSERT INTO otp_codes (user_id, channel, target, purpose, code_hash, max_attempts, expires_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [user.id, resolved.channel, resolved.target, purpose, codeHash, config.otpMaxAttempts, expiresAt]
   );
 
+  // NEVER return the OTP in the API response
   return {
     channel: resolved.channel,
     target: resolved.target,
     expiresInSeconds: config.otpTtlMinutes * 60,
-    ...(config.exposeDevOtp ? { devOtp: code } : {})
+    resendCooldownSeconds: cooldownSeconds
   };
 }
 
@@ -165,11 +261,12 @@ async function verifyOtpRecord(userId, otpCode, purpose) {
   return { ok: true, record };
 }
 
-export function createAuthRouter({ loginLimiter, otpLimiter }) {
+export function createAuthRouter({ loginLimiter, otpLimiter, otpHourlyIpLimiter }, otpOptions = {}) {
   const router = express.Router();
+  const hourlyIpGuard = otpHourlyIpLimiter || ((_req, _res, next) => next());
 
   // Open sign up for anyone; AUID is optional with no approved-list check
-  router.post('/signup', otpLimiter, async (req, res, next) => {
+  router.post('/signup', otpLimiter, hourlyIpGuard, async (req, res, next) => {
     try {
       const parsed = signupSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -185,14 +282,18 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
       const mobile = normalizeMobile(parsed.data.mobile);
       const auid = parsed.data.auid?.trim() ? parsed.data.auid.trim() : null;
 
-      // Check existing account conflicts
+      // Check existing account conflicts (case-insensitive email & +91 mobile variants)
       const conflicts = [];
       if (email) {
-        const byEmail = await query('SELECT * FROM users WHERE email = $1', [email]);
+        const byEmail = await query('SELECT * FROM users WHERE LOWER(email) = $1 LIMIT 1', [email]);
         if (byEmail.rows[0]) conflicts.push(byEmail.rows[0]);
       }
       if (mobile) {
-        const byMobile = await query('SELECT * FROM users WHERE mobile = $1', [mobile]);
+        const mobileVariants = Array.from(new Set([mobile, `+91${mobile}`, `91${mobile}`]));
+        const byMobile = await query(
+          'SELECT * FROM users WHERE mobile = ANY($1::text[]) LIMIT 1',
+          [mobileVariants]
+        );
         if (byMobile.rows[0] && !conflicts.some((u) => u.id === byMobile.rows[0].id)) {
           conflicts.push(byMobile.rows[0]);
         }
@@ -234,22 +335,38 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
         user = inserted.rows[0];
       }
 
-      const otpMeta = await issueOtp(user, otpChannel, 'signup');
+      const otpMeta = await issueOtp(user, otpChannel, 'signup', otpOptions);
       return res.status(201).json({
         message: `Account created. Enter the 6-digit OTP sent to your ${otpMeta.channel}.`,
         user: sanitizeUser(user),
         otp: otpMeta
       });
     } catch (err) {
+      if (err.code === '23505') {
+        return res.status(409).json({
+          error: 'ACCOUNT_EXISTS',
+          message: 'An account with that email or mobile number already exists.'
+        });
+      }
+      if (err.code === '23514') {
+        return res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: 'Invalid account details provided.'
+        });
+      }
       if (err.status) {
-        return res.status(err.status).json({ error: err.code || 'BAD_REQUEST', message: err.message });
+        return res.status(err.status).json({
+          error: err.code || 'BAD_REQUEST',
+          message: err.message,
+          ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds } : {})
+        });
       }
       return next(err);
     }
   });
 
   // Send / Resend OTP
-  router.post('/otp/send', otpLimiter, async (req, res, next) => {
+  router.post('/otp/send', otpLimiter, hourlyIpGuard, async (req, res, next) => {
     try {
       const parsed = otpSendSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -269,14 +386,30 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
         });
       }
 
-      const otpMeta = await issueOtp(user, channel, purpose);
+      const otpMeta = await issueOtp(user, channel, purpose, { ...otpOptions, identifier });
       return res.json({
         message: `A new 6-digit OTP has been sent to your ${otpMeta.channel}.`,
         otp: otpMeta
       });
     } catch (err) {
+      if (err.code === '23505') {
+        return res.status(409).json({
+          error: 'ACCOUNT_EXISTS',
+          message: 'An account with that email or mobile number already exists.'
+        });
+      }
+      if (err.code === '23514') {
+        return res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: 'Invalid account details provided.'
+        });
+      }
       if (err.status) {
-        return res.status(err.status).json({ error: err.code || 'BAD_REQUEST', message: err.message });
+        return res.status(err.status).json({
+          error: err.code || 'BAD_REQUEST',
+          message: err.message,
+          ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds } : {})
+        });
       }
       return next(err);
     }
@@ -438,7 +571,7 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
   });
 
   // Forgot password: send OTP
-  router.post('/forgot-password', otpLimiter, async (req, res, next) => {
+  router.post('/forgot-password', otpLimiter, hourlyIpGuard, async (req, res, next) => {
     try {
       const parsed = forgotPasswordSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -457,14 +590,30 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
         });
       }
 
-      const otpMeta = await issueOtp(user, channel, 'password_reset');
+      const otpMeta = await issueOtp(user, channel, 'password_reset', { ...otpOptions, identifier });
       return res.json({
         message: `Password reset OTP sent to your ${otpMeta.channel}.`,
         otp: otpMeta
       });
     } catch (err) {
+      if (err.code === '23505') {
+        return res.status(409).json({
+          error: 'ACCOUNT_EXISTS',
+          message: 'An account with that email or mobile number already exists.'
+        });
+      }
+      if (err.code === '23514') {
+        return res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: 'Invalid account details provided.'
+        });
+      }
       if (err.status) {
-        return res.status(err.status).json({ error: err.code || 'BAD_REQUEST', message: err.message });
+        return res.status(err.status).json({
+          error: err.code || 'BAD_REQUEST',
+          message: err.message,
+          ...(err.retryAfterSeconds ? { retryAfterSeconds: err.retryAfterSeconds } : {})
+        });
       }
       return next(err);
     }
@@ -548,6 +697,11 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
         values.push(parsed.data.tpoConsent);
         updates.push('tpo_consent_updated_at = NOW()');
       }
+      if (parsed.data.companyOptIn !== undefined) {
+        updates.push(`company_opt_in = $${idx++}`);
+        values.push(parsed.data.companyOptIn);
+        updates.push('company_opt_in_updated_at = NOW()');
+      }
       updates.push('updated_at = NOW()');
       values.push(req.user.id);
 
@@ -557,6 +711,53 @@ export function createAuthRouter({ loginLimiter, otpLimiter }) {
       );
       return res.json({
         message: 'Profile preferences updated.',
+        user: sanitizeUser(updated.rows[0])
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post('/privacy-consent', requireAuth, async (req, res, next) => {
+    try {
+      const schema = z.object({
+        accepted: z.boolean(),
+        tpoConsent: z.boolean().optional(),
+        companyOptIn: z.boolean().optional()
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success || !parsed.data.accepted) {
+        return res.status(400).json({
+          error: 'CONSENT_REQUIRED',
+          message: 'You must accept the Privacy Policy to record consent.'
+        });
+      }
+
+      const updates = [
+        'privacy_policy_accepted_at = NOW()',
+        `privacy_policy_version = $1`,
+        'updated_at = NOW()'
+      ];
+      const values = [config.privacyPolicyVersion];
+      let idx = 2;
+
+      if (parsed.data.tpoConsent !== undefined) {
+        updates.push(`tpo_consent = $${idx++}`, 'tpo_consent_updated_at = NOW()');
+        values.push(parsed.data.tpoConsent);
+      }
+      if (parsed.data.companyOptIn !== undefined) {
+        updates.push(`company_opt_in = $${idx++}`, 'company_opt_in_updated_at = NOW()');
+        values.push(parsed.data.companyOptIn);
+      }
+      values.push(req.user.id);
+
+      const updated = await query(
+        `UPDATE users SET ${updates.join(', ')} WHERE id = $${idx} RETURNING *`,
+        values
+      );
+      return res.json({
+        message: 'Privacy policy acceptance and consent preferences saved.',
+        policyVersion: config.privacyPolicyVersion,
         user: sanitizeUser(updated.rows[0])
       });
     } catch (err) {

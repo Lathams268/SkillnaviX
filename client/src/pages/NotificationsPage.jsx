@@ -78,6 +78,18 @@ export function NotificationsPage() {
     }
   }
 
+  async function respondToCompanyRequest(requestId, decision) {
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.post(`/company/requests/${requestId}/respond`, { decision });
+      setNotice(res.message);
+      await load();
+    } catch (err) {
+      setError(err.message || 'Could not respond to company contact request.');
+    }
+  }
+
   const jobAlertsCount = notifications.filter((n) => n.type === 'job_alert').length;
   const visibleNotifications = notifications.filter((n) => {
     if (filter === 'job_alert') return n.type === 'job_alert';
@@ -168,6 +180,7 @@ export function NotificationsPage() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
           {visibleNotifications.map((n) => {
             const isJobAlert = n.type === 'job_alert';
+            const isCompanyReq = n.type === 'company_contact_request';
             const meta = n.metadata || {};
             const missingSkills = Array.isArray(meta.missingSkills) ? meta.missingSkills : [];
 
@@ -208,9 +221,11 @@ export function NotificationsPage() {
                       >
                         {isJobAlert
                           ? `Job Alert · ${meta.matchPercentage ?? 50}% Match`
-                          : n.type === 'inactivity_alert'
-                            ? '10-Day Smart Alert'
-                            : 'Mentor Reminder'}
+                          : isCompanyReq
+                            ? `Company Request · ${meta.status || 'pending'}`
+                            : n.type === 'inactivity_alert'
+                              ? '10-Day Smart Alert'
+                              : 'Mentor Reminder'}
                       </span>
                       {n.emailSent && <span className="badge badge-muted">Email Sent</span>}
                       {!n.isRead && <span className="badge badge-danger">Unread</span>}
@@ -291,7 +306,25 @@ export function NotificationsPage() {
                         <BookOpen size={15} /> Study Plan
                       </Link>
                     )}
-                    {!isJobAlert && n.chapterId && (
+                    {isCompanyReq && meta.requestId && (!meta.status || meta.status === 'pending') && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => respondToCompanyRequest(meta.requestId, 'approved')}
+                        >
+                          Approve &amp; Share Contact
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => respondToCompanyRequest(meta.requestId, 'declined')}
+                        >
+                          Decline
+                        </button>
+                      </>
+                    )}
+                    {!isJobAlert && !isCompanyReq && n.chapterId && (
                       <Link to={`/learn/${n.chapterId}`} className="btn btn-primary">
                         <BookOpen size={15} /> Open Next Topic
                       </Link>

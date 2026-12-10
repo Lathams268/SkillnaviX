@@ -21,10 +21,10 @@ export const config = {
   jwtSecret: process.env.JWT_SECRET || 'skillnavix-dev-secret-change-in-production',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '12h',
   clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
-  exposeDevOtp:
-    process.env.EXPOSE_DEV_OTP === 'true' || process.env.NODE_ENV !== 'production',
   otpTtlMinutes: 5,
   otpMaxAttempts: 5,
+  otpResendCooldownSeconds: Number(process.env.OTP_RESEND_COOLDOWN_SECONDS || 60),
+  otpHourlyTargetMax: Number(process.env.OTP_HOURLY_TARGET_MAX || 5),
   loginMaxFailures: 5,
   loginLockoutMinutes: 15,
   aptitudeQuestionCount: 12,
@@ -52,5 +52,12 @@ export const config = {
   emailServiceEnabled: process.env.EMAIL_SERVICE_ENABLED === 'true',
   smtpHost: (process.env.SMTP_HOST || '').trim(),
   emailWebhookUrl: (process.env.EMAIL_WEBHOOK_URL || '').trim(),
-  emailFrom: (process.env.EMAIL_FROM || 'alerts@skillnavix.local').trim()
+  emailFrom: (process.env.EMAIL_FROM || 'alerts@skillnavix.local').trim(),
+  // Phase 6 Launch settings
+  enforceHttps: process.env.ENFORCE_HTTPS === 'true' || process.env.NODE_ENV === 'production',
+  serveClient: process.env.SERVE_CLIENT === 'true',
+  privacyPolicyVersion: process.env.PRIVACY_POLICY_VERSION || '2026-12-v1',
+  // AI Study Notes (Gemini API — server-only key from server/.env or root .env)
+  geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
+  geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim()
 };

@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { LogIn, KeyRound, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { User, Lock, KeyRound, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { MobileShell } from '../components/MobileShell.jsx';
+import { cleanAuthIdentifier } from '../utils/phone.js';
 
 export function SignInPage() {
   const navigate = useNavigate();
@@ -13,7 +15,6 @@ export function SignInPage() {
   const [password, setPassword] = useState('');
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [devOtp, setDevOtp] = useState('');
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -23,11 +24,22 @@ export function SignInPage() {
     setError('');
     setInfo('');
     clearSessionNotice();
+
+    const cleanedId = cleanAuthIdentifier(identifier);
+    if (!cleanedId) {
+      setError('Enter your email address or 10-digit mobile number.');
+      return;
+    }
+    if (!cleanedId.includes('@') && !/^[6-9]\d{9}$/.test(cleanedId)) {
+      setError('Enter a valid email address or 10-digit mobile number.');
+      return;
+    }
+
     setSubmitting(true);
 
     try {
       const data = await api.post('/auth/signin', {
-        identifier: identifier.trim(),
+        identifier: cleanedId,
         password
       });
       establishSession(data.token, data.user);
@@ -35,15 +47,17 @@ export function SignInPage() {
         navigate('/mentor', { replace: true });
       } else if (data.user.role === 'tpo') {
         navigate('/tpo', { replace: true });
+      } else if (data.user.role === 'company') {
+        navigate('/company', { replace: true });
       } else {
-        navigate(data.user.selectedSubjectId ? '/dashboard' : '/subjects', { replace: true });
+        navigate(data.user.selectedSubjectId ? '/roadmap' : '/subjects', { replace: true });
       }
     } catch (err) {
       if (err.code === 'ACCOUNT_NOT_VERIFIED') {
-        navigate('/otp', { state: { identifier: identifier.trim() } });
+        navigate('/otp', { state: { identifier: cleanedId } });
         return;
       }
-      setError(err.message || 'Sign in failed.');
+      setError(err.message);
     } finally {
       setSubmitting(false);
     }
@@ -53,16 +67,24 @@ export function SignInPage() {
     e.preventDefault();
     setError('');
     setInfo('');
+
+    const cleanedId = cleanAuthIdentifier(identifier);
+    if (!cleanedId) {
+      setError('Enter your registered email address or 10-digit mobile number.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const data = await api.post('/auth/forgot-password', {
-        identifier: identifier.trim()
+        identifier: cleanedId
       });
-      setDevOtp(data.otp?.devOtp || '');
-      setInfo(`Reset OTP sent to your ${data.otp.channel} (${data.otp.target}). Expires in 5 minutes.`);
+      setInfo(
+        `A 6-digit reset code was sent to your ${data.otp.channel} (${data.otp.target}). Valid for 5 minutes.`
+      );
       setMode('reset');
     } catch (err) {
-      setError(err.message || 'Could not send reset OTP.');
+      setError(err.message);
     } finally {
       setSubmitting(false);
     }
@@ -75,201 +97,238 @@ export function SignInPage() {
     setSubmitting(true);
     try {
       const data = await api.post('/auth/reset-password', {
-        identifier: identifier.trim(),
+        identifier: cleanAuthIdentifier(identifier),
         otp: otp.trim(),
         newPassword
       });
-      setInfo(data.message || 'Password updated. Please sign in.');
+      setInfo(data.message || 'Password updated. Sign in with your new password.');
       setPassword('');
       setOtp('');
       setNewPassword('');
-      setDevOtp('');
       setMode('signin');
     } catch (err) {
-      setError(err.message || 'Password reset failed.');
+      setError(err.message);
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div className="auth-container">
-      <div className="card card-elevated">
-        <div style={{ marginBottom: '1.25rem' }}>
-          <h1 className="page-title">
-            {mode === 'signin'
-              ? 'Sign in to SkillnaviX'
-              : mode === 'forgot'
-                ? 'Forgot Password'
-                : 'Reset Password via OTP'}
-          </h1>
-          <p className="page-subtitle">
-            {mode === 'signin'
-              ? 'One active session per student. Account locks temporarily after repeated failures.'
-              : 'Verify your identity with a 5-minute OTP sent to your email or mobile.'}
+    <MobileShell
+      footer={
+        <>
+          <div className="p1-feature-pill">
+            <span>Roadmaps</span>
+            <span>Skill tests</span>
+            <span>AI interviews</span>
+          </div>
+          <p className="p1-footer-link" style={{ marginTop: '12px' }}>
+            New here?{' '}
+            <Link to="/signup" className="p1-link">
+              Create account
+            </Link>
           </p>
+        </>
+      }
+    >
+      <div style={{ marginTop: '8px' }}>
+        <h1 className="p1-title">
+          {mode === 'signin'
+            ? 'Welcome back'
+            : mode === 'forgot'
+              ? 'Forgot password'
+              : 'Reset password'}
+        </h1>
+        <p className="p1-subtitle">
+          {mode === 'signin'
+            ? 'Pick up your roadmap where you left it.'
+            : 'We will send a 6-digit verification code to your email or mobile.'}
+        </p>
+      </div>
+
+      {sessionNotice && (
+        <div className="p1-alert p1-alert-warn">
+          <AlertCircle size={17} style={{ flexShrink: 0, marginTop: '2px' }} />
+          <span>{sessionNotice}</span>
         </div>
+      )}
 
-        {sessionNotice && (
-          <div className="alert alert-warning">
-            <AlertCircle size={18} />
-            <span>{sessionNotice}</span>
-          </div>
-        )}
+      {info && (
+        <div className="p1-alert p1-alert-success">
+          <CheckCircle2 size={17} style={{ flexShrink: 0, marginTop: '2px' }} />
+          <span>{info}</span>
+        </div>
+      )}
 
-        {devOtp && (
-          <div className="alert alert-info">
-            <CheckCircle2 size={18} />
-            <div>
-              <strong>Dev Reset OTP:</strong> <code>{devOtp}</code>
-            </div>
-          </div>
-        )}
+      {error && (
+        <div className="p1-alert p1-alert-error" role="alert">
+          <AlertCircle size={17} style={{ flexShrink: 0, marginTop: '2px' }} />
+          <span>{error}</span>
+        </div>
+      )}
 
-        {info && (
-          <div className="alert alert-success">
-            <CheckCircle2 size={18} />
-            <span>{info}</span>
-          </div>
-        )}
-
-        {error && (
-          <div className="alert alert-error">
-            <AlertCircle size={18} />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {mode === 'signin' && (
-          <form onSubmit={handleSignIn}>
-            <div className="form-group">
-              <label className="form-label" htmlFor="signin-id">
-                Email or Mobile
-              </label>
+      {mode === 'signin' && (
+        <form onSubmit={handleSignIn}>
+          <div className="p1-field">
+            <label className="p1-label" htmlFor="signin-id">
+              Email or mobile
+            </label>
+            <div className="p1-input-wrap">
+              <span className="p1-input-icon">
+                <User size={19} />
+              </span>
               <input
                 id="signin-id"
-                className="input"
+                className="p1-input"
                 required
+                autoComplete="username"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="you@example.com or +919876543210"
+                placeholder="you@example.com"
               />
             </div>
+          </div>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="signin-pw">
-                Password
-              </label>
+          <div className="p1-field" style={{ marginBottom: '10px' }}>
+            <label className="p1-label" htmlFor="signin-pw">
+              Password
+            </label>
+            <div className="p1-input-wrap">
+              <span className="p1-input-icon">
+                <Lock size={19} />
+              </span>
               <input
                 id="signin-pw"
                 type="password"
-                className="input"
+                className="p1-input"
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
+                placeholder="••••••••"
               />
             </div>
+          </div>
 
-            <button type="submit" className="btn btn-primary btn-full" disabled={submitting}>
-              <LogIn size={17} />
-              {submitting ? 'Signing in...' : 'Sign In'}
+          <div style={{ textAlign: 'right', marginBottom: '18px' }}>
+            <button
+              type="button"
+              className="p1-link"
+              style={{ fontSize: '0.9rem' }}
+              onClick={() => {
+                setError('');
+                setInfo('');
+                setMode('forgot');
+              }}
+            >
+              Forgot password?
             </button>
+          </div>
 
-            <div style={{ marginTop: '1rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
-              <button
-                type="button"
-                onClick={() => {
-                  setError('');
-                  setInfo('');
-                  setMode('forgot');
-                }}
-                style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer', padding: 0, fontWeight: 600 }}
-              >
-                Forgot password?
-              </button>
-              <Link to="/signup">Create an account</Link>
-            </div>
-          </form>
-        )}
+          <button type="submit" className="p1-btn-primary" disabled={submitting}>
+            {submitting ? 'Signing in...' : 'Sign in'}
+          </button>
 
-        {mode === 'forgot' && (
-          <form onSubmit={handleSendResetOtp}>
-            <div className="form-group">
-              <label className="form-label" htmlFor="forgot-id">
-                Registered Email or Mobile
-              </label>
+          <p
+            style={{
+              textAlign: 'center',
+              fontSize: '0.82rem',
+              color: '#5C6B73',
+              marginTop: '14px'
+            }}
+          >
+            Account locks for 15 minutes after 5 wrong attempts.
+          </p>
+        </form>
+      )}
+
+      {mode === 'forgot' && (
+        <form onSubmit={handleSendResetOtp}>
+          <div className="p1-field">
+            <label className="p1-label" htmlFor="forgot-id">
+              Registered email or mobile
+            </label>
+            <div className="p1-input-wrap">
+              <span className="p1-input-icon">
+                <User size={19} />
+              </span>
               <input
                 id="forgot-id"
-                className="input"
+                className="p1-input"
                 required
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="you@example.com or +919876543210"
+                placeholder="you@example.com or 10-digit mobile"
               />
             </div>
-            <button type="submit" className="btn btn-primary btn-full" disabled={submitting}>
-              <KeyRound size={17} />
-              {submitting ? 'Sending OTP...' : 'Send Password Reset OTP'}
-            </button>
-            <div style={{ marginTop: '1rem', textAlign: 'center' }}>
-              <button
-                type="button"
-                onClick={() => setMode('signin')}
-                style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer', fontWeight: 600 }}
-              >
-                Back to Sign In
-              </button>
-            </div>
-          </form>
-        )}
+          </div>
 
-        {mode === 'reset' && (
-          <form onSubmit={handleResetPassword}>
-            <div className="form-group">
-              <label className="form-label" htmlFor="reset-otp">
-                6-Digit OTP
-              </label>
+          <button type="submit" className="p1-btn-primary" disabled={submitting}>
+            {submitting ? 'Sending code...' : 'Send reset OTP'}
+          </button>
+
+          <p className="p1-footer-link">
+            <button type="button" className="p1-link" onClick={() => setMode('signin')}>
+              Back to Sign in
+            </button>
+          </p>
+        </form>
+      )}
+
+      {mode === 'reset' && (
+        <form onSubmit={handleResetPassword}>
+          <div className="p1-field">
+            <label className="p1-label" htmlFor="reset-otp">
+              6-digit verification code
+            </label>
+            <div className="p1-input-wrap">
+              <span className="p1-input-icon">
+                <KeyRound size={19} />
+              </span>
               <input
                 id="reset-otp"
-                className="input"
+                className="p1-input"
                 required
                 maxLength={6}
+                inputMode="numeric"
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
-                placeholder="123456"
+                placeholder="6-digit OTP"
               />
             </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="reset-pw">
-                New Password
-              </label>
+          </div>
+
+          <div className="p1-field">
+            <label className="p1-label" htmlFor="reset-pw">
+              New password
+            </label>
+            <div className="p1-input-wrap">
+              <span className="p1-input-icon">
+                <Lock size={19} />
+              </span>
               <input
                 id="reset-pw"
                 type="password"
-                className="input"
+                className="p1-input"
                 required
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Min 8 chars, upper, lower, number, special"
+                placeholder="8+ chars, upper, lower, number & symbol"
               />
             </div>
-            <button type="submit" className="btn btn-primary btn-full" disabled={submitting}>
-              <KeyRound size={17} />
-              {submitting ? 'Updating Password...' : 'Reset Password'}
+          </div>
+
+          <button type="submit" className="p1-btn-primary" disabled={submitting}>
+            {submitting ? 'Updating...' : 'Reset password'}
+          </button>
+
+          <p className="p1-footer-link">
+            <button type="button" className="p1-link" onClick={() => setMode('signin')}>
+              Back to Sign in
             </button>
-            <div style={{ marginTop: '1rem', textAlign: 'center' }}>
-              <button
-                type="button"
-                onClick={() => setMode('signin')}
-                style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer', fontWeight: 600 }}
-              >
-                Back to Sign In
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
-    </div>
+          </p>
+        </form>
+      )}
+    </MobileShell>
   );
 }

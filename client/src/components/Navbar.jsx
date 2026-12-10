@@ -1,4 +1,4 @@
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BookOpen,
   Compass,
@@ -13,13 +13,27 @@ import {
   MessageSquare,
   BarChart3,
   Building2,
+  GraduationCap,
+  Sliders,
+  FileText,
+  Activity,
+  MessageCircle,
+  ShieldCheck,
   LogOut
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 
+const MOBILE_FIRST_PATHS = new Set(['/signup', '/otp', '/signin', '/subjects', '/roadmap']);
+
 export function Navbar() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // The 5 Phase 1 screens render their own white logo header inside MobileShell (per PDF)
+  if (MOBILE_FIRST_PATHS.has(location.pathname)) {
+    return null;
+  }
 
   async function handleSignOut() {
     await signOut();
@@ -31,7 +45,9 @@ export function Navbar() {
       ? '/mentor'
       : user.role === 'tpo'
         ? '/tpo'
-        : '/dashboard'
+        : user.role === 'company'
+          ? '/company'
+          : '/dashboard'
     : '/signin';
 
   return (
@@ -52,6 +68,12 @@ export function Navbar() {
                 >
                   <Users size={16} /> Assigned Students
                 </NavLink>
+                <NavLink
+                  to="/notes-review"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <FileText size={16} /> Study Notes Review
+                </NavLink>
               </nav>
             ) : user.role === 'tpo' ? (
               <nav className="nav-links">
@@ -60,6 +82,39 @@ export function Navbar() {
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
                   <BarChart3 size={16} /> TPO Dashboard
+                </NavLink>
+                <NavLink
+                  to="/analytics"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <Activity size={16} /> Analytics
+                </NavLink>
+                <NavLink
+                  to="/notes-review"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <FileText size={16} /> Study Notes Review
+                </NavLink>
+                <NavLink
+                  to="/feedback"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <MessageCircle size={16} /> Feedback
+                </NavLink>
+              </nav>
+            ) : user.role === 'company' ? (
+              <nav className="nav-links">
+                <NavLink
+                  to="/company"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <Building2 size={16} /> Company Portal
+                </NavLink>
+                <NavLink
+                  to="/feedback"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <MessageCircle size={16} /> Feedback
                 </NavLink>
               </nav>
             ) : (
@@ -130,6 +185,30 @@ export function Navbar() {
                 >
                   <MessageSquare size={16} /> Doubt Chat
                 </NavLink>
+                <NavLink
+                  to="/courses"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <GraduationCap size={16} /> Courses
+                </NavLink>
+                <NavLink
+                  to="/simulator"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <Sliders size={16} /> Simulator
+                </NavLink>
+                <NavLink
+                  to="/resume"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <FileText size={16} /> Resume
+                </NavLink>
+                <NavLink
+                  to="/feedback"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <MessageCircle size={16} /> Feedback
+                </NavLink>
               </nav>
             )}
 
@@ -140,9 +219,11 @@ export function Navbar() {
                   ? ' · Mentor'
                   : user.role === 'tpo'
                     ? ' · TPO'
-                    : user.auid
-                      ? ` · AUID ${user.auid}`
-                      : ''}
+                    : user.role === 'company'
+                      ? ' · Company'
+                      : user.auid
+                        ? ` · AUID ${user.auid}`
+                        : ''}
               </span>
               <button type="button" className="btn btn-secondary" onClick={handleSignOut}>
                 <LogOut size={15} /> Sign Out
@@ -151,6 +232,9 @@ export function Navbar() {
           </>
         ) : (
           <div className="nav-links">
+            <NavLink to="/privacy" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+              <ShieldCheck size={16} /> Privacy
+            </NavLink>
             <NavLink to="/signin" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
               Sign In
             </NavLink>

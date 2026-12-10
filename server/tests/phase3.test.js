@@ -5,12 +5,12 @@ import request from 'supertest';
 process.env.NODE_ENV = 'test';
 process.env.DB_DRIVER = 'pglite';
 process.env.PGLITE_MEMORY = 'true';
-process.env.EXPOSE_DEV_OTP = 'true';
 process.env.AI_MODE = 'mock';
 
 import { closeDb, query } from '../src/db/index.js';
 import { seedDatabase } from '../src/db/seed.js';
 import { createApp } from '../src/app.js';
+import { resetOtpSender, setOtpSender } from '../src/otp.js';
 import {
   DEMO_MODE_LABEL,
   ESTIMATE_LABEL,
@@ -19,16 +19,22 @@ import {
 } from '../src/services/aiService.js';
 
 let app;
+const sentOtps = new Map();
 
 describe('SkillnaviX Phase 3 AI Core API', () => {
   before(async () => {
+    setOtpSender(async (target, otp) => {
+      sentOtps.set(target, otp);
+    });
     await seedDatabase({ reset: true });
     app = createApp({
-      rateLimitOverrides: { loginMax: 100, otpMax: 100, aiMax: 100 }
+      rateLimitOverrides: { loginMax: 100, otpMax: 100, otpHourlyMax: 100, aiMax: 100 },
+      otpOptions: { cooldownSeconds: 0, hourlyTargetMax: 50 }
     });
   });
 
   after(async () => {
+    resetOtpSender();
     await closeDb();
   });
 
@@ -40,7 +46,7 @@ describe('SkillnaviX Phase 3 AI Core API', () => {
     });
     const verify = await request(app).post('/api/auth/otp/verify').send({
       identifier: 'ai.student@example.com',
-      otp: signup.body.otp.devOtp
+      otp: sentOtps.get('ai.student@example.com')
     });
     const token = verify.body.token;
 

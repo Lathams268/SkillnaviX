@@ -5,13 +5,19 @@ import request from 'supertest';
 process.env.NODE_ENV = 'test';
 process.env.DB_DRIVER = 'pglite';
 process.env.PGLITE_MEMORY = 'true';
-process.env.EXPOSE_DEV_OTP = 'true';
 
 import { closeDb, query } from '../src/db/index.js';
 import { seedDatabase } from '../src/db/seed.js';
 import { createApp } from '../src/app.js';
+import { isConsoleOtpMode, resetOtpSender, sendOtp, setOtpSender } from '../src/otp.js';
 
 let app;
+const sentOtps = new Map();
+
+function getCapturedOtp(contact) {
+  const digits = String(contact).replace(/^\+91/, '');
+  return sentOtps.get(contact) || sentOtps.get(digits);
+}
 
 async function answerTestCorrectly(token, attemptId, questions, { desiredCorrectCount }) {
   const qIds = questions.map((q) => q.id);
@@ -39,16 +45,25 @@ async function answerTestCorrectly(token, attemptId, questions, { desiredCorrect
 
 describe('SkillnaviX Phase 1 MVP API', () => {
   before(async () => {
+    setOtpSender(async (target, otp) => {
+      sentOtps.set(target, otp);
+    });
     await seedDatabase({ reset: true });
     app = createApp({
       rateLimitOverrides: {
         loginMax: 100,
-        otpMax: 100
+        otpMax: 100,
+        otpHourlyMax: 100
+      },
+      otpOptions: {
+        cooldownSeconds: 0,
+        hourlyTargetMax: 50
       }
     });
   });
 
   after(async () => {
+    resetOtpSender();
     await closeDb();
   });
 
@@ -69,26 +84,29 @@ describe('SkillnaviX Phase 1 MVP API', () => {
     assert.equal(okRes.status, 201);
     assert.equal(okRes.body.user.auid, 'ANY-CUSTOM-AUID-999');
     assert.equal(okRes.body.otp.channel, 'email');
-    assert.match(okRes.body.otp.devOtp, /^\d{6}$/);
+    assert.equal(okRes.body.otp.devOtp, undefined);
+    assert.match(getCapturedOtp('asha@example.com'), /^\d{6}$/);
 
     const dbUser = await query('SELECT password_hash FROM users WHERE email = $1', ['asha@example.com']);
     assert.ok(dbUser.rows[0].password_hash.startsWith('$2'));
     assert.notEqual(dbUser.rows[0].password_hash, 'Strong@Password1');
   });
 
-  it('supports mobile OTP, limits wrong OTP attempts, and rejects expired OTPs', async () => {
+  it('supports mobile OTP (stripping spaces and leading +91), limits wrong OTP attempts, and rejects expired OTPs', async () => {
     const signup = await request(app).post('/api/auth/signup').send({
       fullName: 'Mobile Student',
-      mobile: '+919900112233',
+      mobile: '+91 99001 12233',
       password: 'Strong@Password1'
     });
     assert.equal(signup.status, 201);
     assert.equal(signup.body.otp.channel, 'mobile');
+    assert.equal(signup.body.user.mobile, '9900112233');
+    assert.equal(signup.body.otp.devOtp, undefined);
 
     // Exhaust 5 bad OTP attempts
     for (let i = 0; i < 5; i += 1) {
       const badVerify = await request(app).post('/api/auth/otp/verify').send({
-        identifier: '+919900112233',
+        identifier: '+91 99001 12233',
         otp: '000000',
         purpose: 'signup'
       });
@@ -97,16 +115,17 @@ describe('SkillnaviX Phase 1 MVP API', () => {
 
     // Resend fresh OTP, force-expire it in DB, and confirm OTP_EXPIRED
     const resend = await request(app).post('/api/auth/otp/send').send({
-      identifier: '+919900112233',
+      identifier: '+91 99001 12233',
       purpose: 'signup'
     });
     assert.equal(resend.status, 200);
-    const expiredOtp = resend.body.otp.devOtp;
+    assert.equal(resend.body.otp.devOtp, undefined);
+    const expiredOtp = getCapturedOtp('9900112233');
 
     await query(
       `UPDATE otp_codes
        SET expires_at = NOW() - INTERVAL '1 minute'
-       WHERE target = '+919900112233' AND consumed_at IS NULL`
+       WHERE target = '9900112233' AND consumed_at IS NULL`
     );
 
     const expiredCheck = await request(app).post('/api/auth/otp/verify').send({
@@ -119,16 +138,44 @@ describe('SkillnaviX Phase 1 MVP API', () => {
 
     // Resend valid OTP and verify
     const resend2 = await request(app).post('/api/auth/otp/send').send({
-      identifier: '+919900112233',
+      identifier: '99001 12233',
       purpose: 'signup'
     });
+    assert.equal(resend2.status, 200);
+    const validOtp = getCapturedOtp('9900112233');
     const verifyOk = await request(app).post('/api/auth/otp/verify').send({
-      identifier: '+919900112233',
-      otp: resend2.body.otp.devOtp,
+      identifier: '+91 99001 12233',
+      otp: validOtp,
       purpose: 'signup'
     });
     assert.equal(verifyOk.status, 200);
     assert.ok(verifyOk.body.token);
+
+    // Sign in with spaced +91 mobile number also succeeds
+    const signinMobile = await request(app).post('/api/auth/signin').send({
+      identifier: '+91 99001 12233',
+      password: 'Strong@Password1'
+    });
+    assert.equal(signinMobile.status, 200);
+    assert.ok(signinMobile.body.token);
+
+    // Invalid mobile returns actual server validation message
+    const badMobile = await request(app).post('/api/auth/signup').send({
+      fullName: 'Bad Mobile',
+      mobile: '+91 12345',
+      password: 'Strong@Password1'
+    });
+    assert.equal(badMobile.status, 400);
+    assert.equal(badMobile.body.message, 'Enter a valid 10-digit mobile number.');
+
+    // Used OTP cannot be reused
+    const reuse = await request(app).post('/api/auth/otp/verify').send({
+      identifier: '9900112233',
+      otp: validOtp,
+      purpose: 'signup'
+    });
+    assert.equal(reuse.status, 400);
+    assert.equal(reuse.body.error, 'OTP_NOT_FOUND');
   });
 
   it('locks account after repeated login failures, supports forgot password via OTP, and enforces single active session', async () => {
@@ -139,7 +186,7 @@ describe('SkillnaviX Phase 1 MVP API', () => {
     });
     const verify = await request(app).post('/api/auth/otp/verify').send({
       identifier: 'lock@example.com',
-      otp: signup.body.otp.devOtp
+      otp: getCapturedOtp('lock@example.com')
     });
     const firstToken = verify.body.token;
 
@@ -160,7 +207,7 @@ describe('SkillnaviX Phase 1 MVP API', () => {
 
     const reset = await request(app).post('/api/auth/reset-password').send({
       identifier: 'lock@example.com',
-      otp: forgot.body.otp.devOtp,
+      otp: getCapturedOtp('lock@example.com'),
       newPassword: 'Reset@Password2'
     });
     assert.equal(reset.status, 200);
@@ -181,9 +228,9 @@ describe('SkillnaviX Phase 1 MVP API', () => {
     assert.equal(oldSessionCheck.body.error, 'SESSION_SUPERSEDED');
   });
 
-  it('enforces rate limits on login and OTP endpoints', async () => {
+  it('enforces rate limits, 60s resend cooldown, hourly per-number limit, and fails honestly when OTP delivery fails', async () => {
     const strictApp = createApp({
-      rateLimitOverrides: { loginMax: 2, otpMax: 2, windowMs: 60_000 }
+      rateLimitOverrides: { loginMax: 2, otpMax: 2, otpHourlyMax: 2, windowMs: 60_000 }
     });
 
     await request(strictApp).post('/api/auth/signin').send({ identifier: 'x@y.com', password: '123' });
@@ -195,6 +242,67 @@ describe('SkillnaviX Phase 1 MVP API', () => {
     await request(strictApp).post('/api/auth/otp/send').send({ identifier: 'x@y.com' });
     const thirdOtp = await request(strictApp).post('/api/auth/otp/send').send({ identifier: 'x@y.com' });
     assert.equal(thirdOtp.status, 429);
+
+    // 60-second resend cooldown + hourly per-number cap
+    const cooldownApp = createApp({
+      rateLimitOverrides: { loginMax: 100, otpMax: 100, otpHourlyMax: 100 },
+      otpOptions: { cooldownSeconds: 60, hourlyTargetMax: 2 }
+    });
+    const s1 = await request(cooldownApp).post('/api/auth/signup').send({
+      fullName: 'Cooldown Student',
+      mobile: '9876501234',
+      password: 'Strong@Password1'
+    });
+    assert.equal(s1.status, 201);
+    assert.equal(s1.body.otp.devOtp, undefined);
+
+    const immediateResend = await request(cooldownApp).post('/api/auth/otp/send').send({
+      identifier: '9876501234',
+      purpose: 'signup'
+    });
+    assert.equal(immediateResend.status, 429);
+    assert.equal(immediateResend.body.error, 'OTP_RESEND_COOLDOWN');
+    assert.ok(immediateResend.body.retryAfterSeconds >= 1);
+
+    // Backdate created_at by 61s to test hourly per-number cap (max 2)
+    await query(
+      `UPDATE otp_codes SET created_at = NOW() - INTERVAL '2 minutes' WHERE target = '9876501234'`
+    );
+    const secondSend = await request(cooldownApp).post('/api/auth/otp/send').send({
+      identifier: '9876501234',
+      purpose: 'signup'
+    });
+    assert.equal(secondSend.status, 200);
+
+    await query(
+      `UPDATE otp_codes SET created_at = NOW() - INTERVAL '2 minutes' WHERE target = '9876501234'`
+    );
+    const thirdHourly = await request(cooldownApp).post('/api/auth/otp/send').send({
+      identifier: '9876501234',
+      purpose: 'signup'
+    });
+    assert.equal(thirdHourly.status, 429);
+    assert.equal(thirdHourly.body.error, 'OTP_HOURLY_LIMIT_EXCEEDED');
+
+    // Delivery failure: mock sendOtp throwing -> returns 502 OTP_DELIVERY_FAILED and does not pretend sent
+    setOtpSender(async () => {
+      throw new Error('SMS gateway unavailable');
+    });
+    try {
+      const failRes = await request(app).post('/api/auth/signup').send({
+        fullName: 'Failed Sms User',
+        mobile: '9876509999',
+        password: 'Strong@Password1'
+      });
+      assert.equal(failRes.status, 502);
+      assert.equal(failRes.body.error, 'OTP_DELIVERY_FAILED');
+      const stored = await query(`SELECT id FROM otp_codes WHERE target = '9876509999'`);
+      assert.equal(stored.rows.length, 0);
+    } finally {
+      setOtpSender(async (target, otp) => {
+        sentOtps.set(target, otp);
+      });
+    }
   });
 
   it('runs the complete Python roadmap progression, chapter test gate, anti-cheat logging, attempt limit, and Maths Aptitude unlock', async () => {
@@ -205,7 +313,7 @@ describe('SkillnaviX Phase 1 MVP API', () => {
     });
     const verify = await request(app).post('/api/auth/otp/verify').send({
       identifier: 'journey@example.com',
-      otp: signup.body.otp.devOtp
+      otp: getCapturedOtp('journey@example.com')
     });
     const token = verify.body.token;
 
@@ -351,7 +459,7 @@ describe('SkillnaviX Phase 1 MVP API', () => {
     });
     const verify = await request(app).post('/api/auth/otp/verify').send({
       identifier: 'attempts@example.com',
-      otp: signup.body.otp.devOtp
+      otp: getCapturedOtp('attempts@example.com')
     });
     const token = verify.body.token;
 
@@ -382,5 +490,50 @@ describe('SkillnaviX Phase 1 MVP API', () => {
       .send({});
     assert.equal(sixth.status, 403);
     assert.equal(sixth.body.error, 'ATTEMPT_LIMIT_REACHED');
+  });
+
+  it('supports OTP_MODE=console in non-production and disables console mode when NODE_ENV is production', async () => {
+    const prevMode = process.env.OTP_MODE;
+    const prevEnv = process.env.NODE_ENV;
+    const prevFast2Sms = process.env.FAST2SMS_API_KEY;
+    const prevTextBeeKey = process.env.TEXTBEE_API_KEY;
+    const prevTextBeeDevice = process.env.TEXTBEE_DEVICE_ID;
+    const prevLog = console.log;
+    const logs = [];
+
+    resetOtpSender();
+    console.log = (...args) => logs.push(args.join(' '));
+    try {
+      process.env.OTP_MODE = 'console';
+      process.env.NODE_ENV = 'development';
+      assert.equal(isConsoleOtpMode(), true);
+
+      const res = await sendOtp('9876543210', '654321');
+      assert.equal(res.mode, 'console');
+      assert.ok(logs.some((line) => line.includes('654321') && line.includes('9876543210')));
+
+      // When NODE_ENV is production, console mode MUST be disabled
+      process.env.NODE_ENV = 'production';
+      delete process.env.FAST2SMS_API_KEY;
+      delete process.env.TEXTBEE_API_KEY;
+      delete process.env.TEXTBEE_DEVICE_ID;
+      assert.equal(isConsoleOtpMode(), false);
+
+      await assert.rejects(
+        () => sendOtp('9876543210', '654321'),
+        /SMS verification service is not configured/
+      );
+    } finally {
+      console.log = prevLog;
+      if (prevMode === undefined) delete process.env.OTP_MODE;
+      else process.env.OTP_MODE = prevMode;
+      process.env.NODE_ENV = prevEnv;
+      if (prevFast2Sms !== undefined) process.env.FAST2SMS_API_KEY = prevFast2Sms;
+      if (prevTextBeeKey !== undefined) process.env.TEXTBEE_API_KEY = prevTextBeeKey;
+      if (prevTextBeeDevice !== undefined) process.env.TEXTBEE_DEVICE_ID = prevTextBeeDevice;
+      setOtpSender(async (target, otp) => {
+        sentOtps.set(target, otp);
+      });
+    }
   });
 });

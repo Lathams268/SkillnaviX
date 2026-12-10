@@ -1,216 +1,219 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { UserPlus, AlertCircle } from 'lucide-react';
+import { User, Mail, Phone, Lock, Check, AlertCircle } from 'lucide-react';
 import { api } from '../api.js';
+import { MobileShell } from '../components/MobileShell.jsx';
+import { cleanMobileNumber } from '../utils/phone.js';
 
 export function SignUpPage() {
   const navigate = useNavigate();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [mobile, setMobile] = useState('');
-  const [auid, setAuid] = useState('');
   const [password, setPassword] = useState('');
-  const [otpChannel, setOtpChannel] = useState('email');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const pwChecks = useMemo(
-    () => ({
-      length: password.length >= 8,
-      upper: /[A-Z]/.test(password),
-      lower: /[a-z]/.test(password),
-      number: /[0-9]/.test(password),
-      special: /[^A-Za-z0-9]/.test(password)
-    }),
-    [password]
-  );
+  const pwChecks = useMemo(() => {
+    const length = password.length >= 8;
+    const upper = /[A-Z]/.test(password);
+    const lower = /[a-z]/.test(password);
+    const numAndSym = /[0-9]/.test(password) && /[^A-Za-z0-9]/.test(password);
+    return { length, upper, lower, numAndSym };
+  }, [password]);
 
-  const allPwValid = Object.values(pwChecks).every(Boolean);
+  const passedCount = Object.values(pwChecks).filter(Boolean).length;
+  const allPwValid = passedCount === 4;
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
 
-    if (!email.trim() && !mobile.trim()) {
-      setError('Please enter at least an email address or a mobile number.');
+    const cleanName = fullName.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanMobile = cleanMobileNumber(mobile);
+
+    if (cleanName.length < 2) {
+      setError('Full name must be at least 2 characters.');
       return;
     }
 
-    const chosenChannel =
-      otpChannel === 'mobile' && mobile.trim()
-        ? 'mobile'
-        : email.trim()
-          ? 'email'
-          : 'mobile';
+    if (!cleanEmail && !cleanMobile) {
+      setError('Enter either a valid email address or a 10-digit mobile number.');
+      return;
+    }
+
+    if (cleanMobile && !/^[6-9]\d{9}$/.test(cleanMobile)) {
+      setError('Enter a valid 10-digit mobile number.');
+      return;
+    }
+
+    // Prefer real mobile SMS on sign up when provided; otherwise send to email
+    const chosenChannel = cleanMobile ? 'mobile' : 'email';
 
     setSubmitting(true);
     try {
       const data = await api.post('/auth/signup', {
-        fullName,
-        email: email.trim(),
-        mobile: mobile.trim(),
-        auid: auid.trim(),
+        fullName: cleanName,
+        email: cleanEmail,
+        mobile: cleanMobile,
         password,
         otpChannel: chosenChannel
       });
 
-      const identifier = chosenChannel === 'mobile' ? mobile.trim() : email.trim();
+      const identifier = chosenChannel === 'mobile' ? cleanMobile : cleanEmail;
       navigate('/otp', {
         state: {
           identifier,
           channel: data.otp.channel,
           target: data.otp.target,
-          expiresInSeconds: data.otp.expiresInSeconds,
-          devOtp: data.otp.devOtp || null
+          expiresInSeconds: data.otp.expiresInSeconds || 300,
+          resendCooldownSeconds: data.otp.resendCooldownSeconds || 60
         }
       });
     } catch (err) {
-      setError(err.message || 'Unable to sign up.');
+      setError(err.message);
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div className="auth-container">
-      <div className="card card-elevated">
-        <div style={{ marginBottom: '1.25rem' }}>
-          <span className="badge badge-primary">Phase 1 · Open Enrollment</span>
-          <h1 className="page-title" style={{ marginTop: '0.5rem' }}>
-            Create your SkillnaviX account
-          </h1>
-          <p className="page-subtitle">
-            Open sign up for all engineering students. AUID is optional with no approved-list check.
+    <MobileShell
+      step={1}
+      stepLabel="Step 1 of 3 · Create account"
+      footer={
+        <>
+          <button
+            type="submit"
+            form="p1-signup-form"
+            className="p1-btn-primary"
+            disabled={submitting || !allPwValid}
+          >
+            {submitting ? 'Sending OTP...' : 'Send OTP'}
+          </button>
+          <p className="p1-footer-link">
+            Already registered?{' '}
+            <Link to="/signin" className="p1-link">
+              Sign in
+            </Link>
           </p>
+        </>
+      }
+    >
+      <h1 className="p1-title">Start your career journey</h1>
+
+      {error && (
+        <div className="p1-alert p1-alert-error" role="alert">
+          <AlertCircle size={17} style={{ flexShrink: 0, marginTop: '2px' }} />
+          <span>{error}</span>
         </div>
+      )}
 
-        {error && (
-          <div className="alert alert-error">
-            <AlertCircle size={18} />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit}>
-          <div className="form-group">
-            <label className="form-label" htmlFor="fullName">
-              Full Name *
-            </label>
+      <form id="p1-signup-form" onSubmit={handleSubmit} noValidate>
+        <div className="p1-field">
+          <label className="p1-label" htmlFor="signup-name">
+            Full name
+          </label>
+          <div className="p1-input-wrap">
+            <span className="p1-input-icon">
+              <User size={19} />
+            </span>
             <input
-              id="fullName"
-              className="input"
+              id="signup-name"
+              className="p1-input"
               required
+              autoComplete="name"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. Ananya Sharma"
+              placeholder="Your name"
             />
           </div>
+        </div>
 
-          <div className="form-group">
-            <label className="form-label" htmlFor="email">
-              Email Address {mobile.trim() ? '(Optional if mobile entered)' : '*'}
-            </label>
+        <div className="p1-field">
+          <label className="p1-label" htmlFor="signup-email">
+            Email
+          </label>
+          <div className="p1-input-wrap">
+            <span className="p1-input-icon">
+              <Mail size={19} />
+            </span>
             <input
-              id="email"
+              id="signup-email"
               type="email"
-              className="input"
+              className="p1-input"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
             />
           </div>
+        </div>
 
-          <div className="form-group">
-            <label className="form-label" htmlFor="mobile">
-              Mobile Number {email.trim() ? '(Optional)' : '*'}
-            </label>
+        <div className="p1-field">
+          <label className="p1-label" htmlFor="signup-mobile">
+            Mobile number
+          </label>
+          <div className="p1-input-wrap">
+            <span className="p1-input-icon">
+              <Phone size={19} />
+            </span>
             <input
-              id="mobile"
+              id="signup-mobile"
               type="tel"
-              className="input"
+              inputMode="numeric"
+              className="p1-input"
+              autoComplete="tel"
               value={mobile}
               onChange={(e) => setMobile(e.target.value)}
-              placeholder="+919876543210"
+              placeholder="10-digit number"
             />
           </div>
+        </div>
 
-          <div className="form-group">
-            <label className="form-label" htmlFor="auid">
-              AUID (Optional profile field)
-            </label>
+        <div className="p1-field" style={{ marginBottom: '6px' }}>
+          <label className="p1-label" htmlFor="signup-password">
+            Password
+          </label>
+          <div className="p1-input-wrap">
+            <span className="p1-input-icon">
+              <Lock size={19} />
+            </span>
             <input
-              id="auid"
-              className="input"
-              value={auid}
-              onChange={(e) => setAuid(e.target.value)}
-              placeholder="Optional university ID"
-            />
-            <div className="form-hint">Not checked against any approved list.</div>
-          </div>
-
-          {email.trim() && mobile.trim() && (
-            <div className="form-group">
-              <label className="form-label" htmlFor="otpChannel">
-                Send Verification OTP Via
-              </label>
-              <select
-                id="otpChannel"
-                className="select"
-                value={otpChannel}
-                onChange={(e) => setOtpChannel(e.target.value)}
-              >
-                <option value="email">Email ({email.trim()})</option>
-                <option value="mobile">Mobile ({mobile.trim()})</option>
-              </select>
-            </div>
-          )}
-
-          <div className="form-group">
-            <label className="form-label" htmlFor="password">
-              Password *
-            </label>
-            <input
-              id="password"
+              id="signup-password"
               type="password"
-              className="input"
+              className="p1-input"
               required
+              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Create a strong password"
+              placeholder="••••••••"
             />
-            <ul className="password-rules">
-              <li className={pwChecks.length ? 'password-rule-ok' : 'password-rule-pending'}>
-                {pwChecks.length ? '✓' : '○'} Min 8 characters
-              </li>
-              <li className={pwChecks.upper ? 'password-rule-ok' : 'password-rule-pending'}>
-                {pwChecks.upper ? '✓' : '○'} 1 capital letter (A-Z)
-              </li>
-              <li className={pwChecks.lower ? 'password-rule-ok' : 'password-rule-pending'}>
-                {pwChecks.lower ? '✓' : '○'} 1 small letter (a-z)
-              </li>
-              <li className={pwChecks.number ? 'password-rule-ok' : 'password-rule-pending'}>
-                {pwChecks.number ? '✓' : '○'} 1 number (0-9)
-              </li>
-              <li className={pwChecks.special ? 'password-rule-ok' : 'password-rule-pending'}>
-                {pwChecks.special ? '✓' : '○'} 1 special character
-              </li>
-            </ul>
           </div>
 
-          <button
-            type="submit"
-            className="btn btn-primary btn-full"
-            disabled={submitting || !allPwValid}
-          >
-            <UserPlus size={17} />
-            {submitting ? 'Creating Account...' : 'Sign Up & Get OTP'}
-          </button>
-        </form>
+          <div className="p1-pw-bars" aria-label={`Password strength: ${passedCount} of 4`}>
+            {[1, 2, 3, 4].map((seg) => (
+              <span key={seg} className={`p1-pw-bar ${passedCount >= seg ? 'ok' : ''}`} />
+            ))}
+          </div>
 
-        <p style={{ marginTop: '1.1rem', textAlign: 'center', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-          Already verified? <Link to="/signin">Sign in</Link>
-        </p>
-      </div>
-    </div>
+          <ul className="p1-pw-grid">
+            <li className={`p1-pw-item ${pwChecks.length ? 'ok' : ''}`}>
+              <Check size={14} /> 8+ characters
+            </li>
+            <li className={`p1-pw-item ${pwChecks.upper ? 'ok' : ''}`}>
+              <Check size={14} /> Capital letter
+            </li>
+            <li className={`p1-pw-item ${pwChecks.lower ? 'ok' : ''}`}>
+              <Check size={14} /> Small letter
+            </li>
+            <li className={`p1-pw-item ${pwChecks.numAndSym ? 'ok' : ''}`}>
+              <Check size={14} /> Number and symbol
+            </li>
+          </ul>
+        </div>
+      </form>
+    </MobileShell>
   );
 }

@@ -1,0 +1,35 @@
+{
+  "name": "SkillnaviX — Engineering Study & Career Navigation",
+  "short_name": "SkillnaviX",
+  "description": "Guided engineering roadmap, skill tracking, AI mock interviews (text & voice), official jobs, and placement readiness.",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#f4f6fb",
+  "theme_color": "#2563eb",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "My Roadmap",
+      "short_name": "Roadmap",
+      "url": "/roadmap"
+    },
+    {
+      "name": "Jobs & Internships",
+      "short_name": "Jobs",
+      "url": "/jobs"
+    },
+    {
+      "name": "24/7 Doubt Chat",
+      "short_name": "Doubt Chat",
+      "url": "/doubt-chat"
+    }
+  ]
+}

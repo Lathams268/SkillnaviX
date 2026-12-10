@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { Navbar } from './components/Navbar.jsx';
 import { SignUpPage } from './pages/SignUpPage.jsx';
@@ -23,6 +23,14 @@ import { FailureReviewPage } from './pages/FailureReviewPage.jsx';
 import { JobsPage } from './pages/JobsPage.jsx';
 import { DoubtChatPage } from './pages/DoubtChatPage.jsx';
 import { TpoDashboardPage } from './pages/TpoDashboardPage.jsx';
+import { CoursesPage } from './pages/CoursesPage.jsx';
+import { SimulatorPage } from './pages/SimulatorPage.jsx';
+import { ResumeAnalyzerPage } from './pages/ResumeAnalyzerPage.jsx';
+import { CompanyPortalPage } from './pages/CompanyPortalPage.jsx';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage.jsx';
+import { FeedbackPage } from './pages/FeedbackPage.jsx';
+import { AnalyticsPage } from './pages/AnalyticsPage.jsx';
+import { NotesReviewPage } from './pages/NotesReviewPage.jsx';
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -49,6 +57,9 @@ function GuestOnlyRoute({ children }) {
     if (user.role === 'tpo') {
       return <Navigate to="/tpo" replace />;
     }
+    if (user.role === 'company') {
+      return <Navigate to="/company" replace />;
+    }
     return <Navigate to={user.selectedSubjectId ? '/dashboard' : '/subjects'} replace />;
   }
   return children;
@@ -68,6 +79,57 @@ function TpoOnlyRoute({ children }) {
   if (!user) return <Navigate to="/signin" replace />;
   if (user.role !== 'tpo' && user.role !== 'admin') return <Navigate to="/dashboard" replace />;
   return children;
+}
+
+function CompanyOnlyRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <Navigate to="/signin" replace />;
+  if (user.role !== 'company' && user.role !== 'admin') return <Navigate to="/dashboard" replace />;
+  return children;
+}
+
+function ReviewerOnlyRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <Navigate to="/signin" replace />;
+  if (!['mentor', 'tpo', 'admin'].includes(user.role)) return <Navigate to="/dashboard" replace />;
+  return children;
+}
+
+const PHASE1_MOBILE_ROUTES = new Set(['/signup', '/otp', '/signin', '/subjects', '/roadmap']);
+
+function AppFooter() {
+  const location = useLocation();
+  if (PHASE1_MOBILE_ROUTES.has(location.pathname)) return null;
+  return (
+    <footer
+      style={{
+        borderTop: '1px solid var(--border)',
+        background: 'var(--surface)',
+        padding: '0.9rem 1.25rem',
+        fontSize: '0.84rem',
+        color: 'var(--text-muted)'
+      }}
+    >
+      <div
+        style={{
+          maxWidth: '1120px',
+          margin: '0 auto',
+          display: 'flex',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '0.75rem'
+        }}
+      >
+        <span>SkillnaviX · Engineering Study &amp; Career Navigation</span>
+        <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+          <Link to="/privacy">Privacy Policy &amp; Consent</Link>
+          <Link to="/feedback">Pilot Feedback</Link>
+        </div>
+      </div>
+    </footer>
+  );
 }
 
 export function App() {
@@ -217,6 +279,38 @@ export function App() {
               }
             />
             <Route
+              path="/courses"
+              element={
+                <ProtectedRoute>
+                  <CoursesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/simulator"
+              element={
+                <ProtectedRoute>
+                  <SimulatorPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/resume"
+              element={
+                <ProtectedRoute>
+                  <ResumeAnalyzerPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/company"
+              element={
+                <CompanyOnlyRoute>
+                  <CompanyPortalPage />
+                </CompanyOnlyRoute>
+              }
+            />
+            <Route
               path="/mentor"
               element={
                 <MentorOnlyRoute>
@@ -256,8 +350,34 @@ export function App() {
                 </ProtectedRoute>
               }
             />
+            <Route path="/privacy" element={<PrivacyPolicyPage />} />
+            <Route
+              path="/feedback"
+              element={
+                <ProtectedRoute>
+                  <FeedbackPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/analytics"
+              element={
+                <TpoOnlyRoute>
+                  <AnalyticsPage />
+                </TpoOnlyRoute>
+              }
+            />
+            <Route
+              path="/notes-review"
+              element={
+                <ReviewerOnlyRoute>
+                  <NotesReviewPage />
+                </ReviewerOnlyRoute>
+              }
+            />
             <Route path="*" element={<Navigate to="/signin" replace />} />
           </Routes>
+          <AppFooter />
         </div>
       </BrowserRouter>
     </AuthProvider>

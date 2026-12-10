@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ShieldAlert, Clock, AlertTriangle, CheckSquare } from 'lucide-react';
 import { api } from '../api.js';
+import {
+  detectMobilePlatform,
+  disableAndroidSecureWindow,
+  enableAndroidSecureWindow,
+  subscribeIosScreenshotDetection
+} from '../utils/mobileSecurity.js';
 
 export function TestPage() {
   const { attemptId } = useParams();
@@ -15,6 +21,8 @@ export function TestPage() {
   const [answers, setAnswers] = useState({});
   const [secondsLeft, setSecondsLeft] = useState(null);
   const [tabSwitchCount, setTabSwitchCount] = useState(0);
+  const [screenshotFlagCount, setScreenshotFlagCount] = useState(0);
+  const [mobilePlatform] = useState(() => detectMobilePlatform());
   const [securityAlert, setSecurityAlert] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -115,6 +123,9 @@ export function TestPage() {
         if (typeof res.tabSwitchCount === 'number') {
           setTabSwitchCount(res.tabSwitchCount);
         }
+        if (typeof res.screenshotFlagCount === 'number') {
+          setScreenshotFlagCount(res.screenshotFlagCount);
+        }
         setSecurityAlert(res.warning || 'Restricted test action detected.');
       } catch {
         // Ignore logging failure during teardown
@@ -155,12 +166,29 @@ export function TestPage() {
     window.addEventListener('blur', handleBlur);
     window.addEventListener('keydown', handleKeyDown);
 
+    // Phase 6 Mobile Screenshot Security:
+    // Android: activate native FLAG_SECURE window protection via Capacitor / WebView bridge
+    // iOS: subscribe to OS screenshot detection events -> flag attempt & warn student
+    if (mobilePlatform === 'android') {
+      const enabled = enableAndroidSecureWindow();
+      if (enabled) {
+        logProctoringEvent('android_secure_flag_enabled', 'Android FLAG_SECURE enabled');
+      }
+    }
+    const unsubscribeIos = subscribeIosScreenshotDetection((details) => {
+      logProctoringEvent('ios_screenshot_detected', details);
+    });
+
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('keydown', handleKeyDown);
+      unsubscribeIos();
+      if (mobilePlatform === 'android') {
+        disableAndroidSecureWindow();
+      }
     };
-  }, [sessionData, logProctoringEvent]);
+  }, [sessionData, logProctoringEvent, mobilePlatform]);
 
   if (loading) {
     return (
@@ -216,8 +244,15 @@ export function TestPage() {
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <span className="badge badge-danger">Focus Alerts: {tabSwitchCount}</span>
+          {screenshotFlagCount > 0 && (
+            <span className="badge badge-danger">Screenshot Flags: {screenshotFlagCount}</span>
+          )}
           <span className="badge badge-muted">
-            Mobile Screenshot Block Flag: {attempt.screenshotBlockingEnabled ? 'ON' : 'OFF'}
+            {mobilePlatform === 'android'
+              ? 'Android FLAG_SECURE: ON'
+              : mobilePlatform === 'ios'
+                ? 'iOS Screenshot Detection: ON'
+                : `Mobile Screenshot Block Flag: ${attempt.screenshotBlockingEnabled ? 'ON' : 'OFF'}`}
           </span>
         </div>
       </div>

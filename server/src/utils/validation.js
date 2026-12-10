@@ -24,10 +24,31 @@ export function normalizeEmail(email) {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+/**
+ * Strips spaces, hyphens, parentheses, and a leading +91 before validating/storing.
+ */
+export function stripMobilePrefixAndSpaces(mobile) {
+  if (typeof mobile !== 'string') return '';
+  let cleaned = mobile.trim().replace(/[\s()-]/g, '');
+  if (cleaned.startsWith('+91')) {
+    cleaned = cleaned.slice(3);
+  }
+  return cleaned;
+}
+
 export function normalizeMobile(mobile) {
-  if (!mobile || typeof mobile !== 'string') return null;
-  const cleaned = mobile.trim().replace(/[\s()-]/g, '');
+  const cleaned = stripMobilePrefixAndSpaces(mobile);
   return cleaned.length > 0 ? cleaned : null;
+}
+
+export function stripIdentifierForValidation(identifier) {
+  if (typeof identifier !== 'string') return '';
+  const trimmed = identifier.trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('@')) {
+    return trimmed.toLowerCase();
+  }
+  return stripMobilePrefixAndSpaces(trimmed);
 }
 
 export function generateOtpCode() {
@@ -38,49 +59,64 @@ export function hashOtpCode(code) {
   return crypto.createHash('sha256').update(String(code)).digest('hex');
 }
 
+const cleanedMobileField = z.preprocess(
+  (val) => (typeof val === 'string' ? stripMobilePrefixAndSpaces(val) : val),
+  z
+    .string()
+    .regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit mobile number.')
+    .optional()
+    .or(z.literal(''))
+);
+
+const cleanedIdentifierField = z.preprocess(
+  (val) => (typeof val === 'string' ? stripIdentifierForValidation(val) : val),
+  z
+    .string()
+    .min(3, 'Enter your email address or 10-digit mobile number.')
+    .refine(
+      (val) => /^\S+@\S+\.\S+$/.test(val) || /^[6-9]\d{9}$/.test(val),
+      'Enter a valid email address or 10-digit mobile number.'
+    )
+);
+
 export const signupSchema = z
   .object({
-    fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120),
-    email: z.string().trim().email('Invalid email address').optional().or(z.literal('')),
-    mobile: z
-      .string()
-      .trim()
-      .regex(/^\+?[0-9\s()-]{7,20}$/, 'Invalid mobile number')
-      .optional()
-      .or(z.literal('')),
+    fullName: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(120),
+    email: z.string().trim().email('Enter a valid email address.').optional().or(z.literal('')),
+    mobile: cleanedMobileField,
     auid: z.string().trim().max(64).optional().or(z.literal('')),
     password: passwordSchema,
     otpChannel: z.enum(['email', 'mobile']).optional()
   })
   .refine((data) => Boolean(normalizeEmail(data.email) || normalizeMobile(data.mobile)), {
-    message: 'Either email or mobile number is required.',
+    message: 'Enter either a valid email address or a 10-digit mobile number.',
     path: ['email']
   });
 
 export const otpSendSchema = z.object({
-  identifier: z.string().trim().min(3, 'Email or mobile is required'),
+  identifier: cleanedIdentifierField,
   channel: z.enum(['email', 'mobile']).optional(),
   purpose: z.enum(['signup', 'password_reset']).default('signup')
 });
 
 export const otpVerifySchema = z.object({
-  identifier: z.string().trim().min(3, 'Email or mobile is required'),
-  otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
+  identifier: cleanedIdentifierField,
+  otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code.'),
   purpose: z.enum(['signup', 'password_reset']).default('signup')
 });
 
 export const signinSchema = z.object({
-  identifier: z.string().trim().min(3, 'Email or mobile is required'),
-  password: z.string().min(1, 'Password is required')
+  identifier: cleanedIdentifierField,
+  password: z.string().min(1, 'Password is required.')
 });
 
 export const forgotPasswordSchema = z.object({
-  identifier: z.string().trim().min(3, 'Email or mobile is required'),
+  identifier: cleanedIdentifierField,
   channel: z.enum(['email', 'mobile']).optional()
 });
 
 export const resetPasswordSchema = z.object({
-  identifier: z.string().trim().min(3, 'Email or mobile is required'),
-  otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
+  identifier: cleanedIdentifierField,
+  otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code.'),
   newPassword: passwordSchema
 });

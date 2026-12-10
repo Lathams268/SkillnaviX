@@ -12,6 +12,7 @@ import {
   startMockInterviewSession,
   submitMockInterviewSession
 } from '../services/interviewService.js';
+import { transcribeVoiceAnswerAndPurge } from '../services/aiService.js';
 
 const idParamSchema = z.coerce.number().int().positive();
 
@@ -38,6 +39,13 @@ const failureReviewSchema = z.object({
   questionsAsked: z.string().trim().min(5, 'Describe the questions asked').max(4000),
   studentAnswers: z.string().trim().min(5, 'Describe the answers you gave').max(4000),
   notes: z.string().trim().max(2000).optional(),
+  consentGiven: z.boolean()
+});
+
+const transcribeVoiceSchema = z.object({
+  audioBase64: z.string().optional().nullable(),
+  mimeType: z.string().max(80).optional().default('audio/webm'),
+  transcriptText: z.string().trim().max(6000).optional().nullable(),
   consentGiven: z.boolean()
 });
 
@@ -126,6 +134,33 @@ export function createInterviewsRouter({ aiLimiter }) {
     } catch (err) {
       if (err.status) {
         return res.status(err.status).json({ error: err.code || 'AI_ERROR', message: err.message });
+      }
+      return next(err);
+    }
+  });
+
+  // Phase 6 Voice Interview STT: transcribes audio, analyzes filler/grammar/clarity, deletes raw audio immediately
+  router.post('/transcribe', requireAuth, aiLimiter, async (req, res, next) => {
+    try {
+      const parsed = transcribeVoiceSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message || 'Invalid voice transcription payload.'
+        });
+      }
+      if (!parsed.data.consentGiven) {
+        return res.status(400).json({
+          error: 'CONSENT_REQUIRED',
+          message: 'Microphone and transcription consent is required before voice analysis.'
+        });
+      }
+
+      const result = await transcribeVoiceAnswerAndPurge(parsed.data);
+      return res.json(result);
+    } catch (err) {
+      if (err.status) {
+        return res.status(err.status).json({ error: err.code || 'STT_ERROR', message: err.message });
       }
       return next(err);
     }
