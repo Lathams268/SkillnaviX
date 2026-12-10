@@ -10,6 +10,9 @@ import {
   Bell,
   Users,
   Briefcase,
+  MessageSquare,
+  BarChart3,
+  Building2,
   LogOut
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -23,7 +26,13 @@ export function Navbar() {
     navigate('/signin');
   }
 
-  const homePath = user ? (user.role === 'mentor' ? '/mentor' : '/dashboard') : '/signin';
+  const homePath = user
+    ? user.role === 'mentor'
+      ? '/mentor'
+      : user.role === 'tpo'
+        ? '/tpo'
+        : '/dashboard'
+    : '/signin';
 
   return (
     <header className="navbar">
@@ -42,6 +51,15 @@ export function Navbar() {
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
                   <Users size={16} /> Assigned Students
+                </NavLink>
+              </nav>
+            ) : user.role === 'tpo' ? (
+              <nav className="nav-links">
+                <NavLink
+                  to="/tpo"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <BarChart3 size={16} /> TPO Dashboard
                 </NavLink>
               </nav>
             ) : (
@@ -100,13 +118,31 @@ export function Navbar() {
                 >
                   <Briefcase size={16} /> AI Interview
                 </NavLink>
+                <NavLink
+                  to="/jobs"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <Building2 size={16} /> Jobs
+                </NavLink>
+                <NavLink
+                  to="/doubt-chat"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <MessageSquare size={16} /> Doubt Chat
+                </NavLink>
               </nav>
             )}
 
             <div className="nav-user">
               <span className="user-pill">
                 {user.fullName}
-                {user.role === 'mentor' ? ' · Mentor' : user.auid ? ` · AUID ${user.auid}` : ''}
+                {user.role === 'mentor'
+                  ? ' · Mentor'
+                  : user.role === 'tpo'
+                    ? ' · TPO'
+                    : user.auid
+                      ? ` · AUID ${user.auid}`
+                      : ''}
               </span>
               <button type="button" className="btn btn-secondary" onClick={handleSignOut}>
                 <LogOut size={15} /> Sign Out

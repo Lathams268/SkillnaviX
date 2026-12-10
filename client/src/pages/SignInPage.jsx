@@ -33,6 +33,8 @@ export function SignInPage() {
       establishSession(data.token, data.user);
       if (data.user.role === 'mentor') {
         navigate('/mentor', { replace: true });
+      } else if (data.user.role === 'tpo') {
+        navigate('/tpo', { replace: true });
       } else {
         navigate(data.user.selectedSubjectId ? '/dashboard' : '/subjects', { replace: true });
       }

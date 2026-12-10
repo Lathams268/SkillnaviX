@@ -20,6 +20,9 @@ import { InterviewHubPage } from './pages/InterviewHubPage.jsx';
 import { MockInterviewPage } from './pages/MockInterviewPage.jsx';
 import { InterviewFeedbackPage } from './pages/InterviewFeedbackPage.jsx';
 import { FailureReviewPage } from './pages/FailureReviewPage.jsx';
+import { JobsPage } from './pages/JobsPage.jsx';
+import { DoubtChatPage } from './pages/DoubtChatPage.jsx';
+import { TpoDashboardPage } from './pages/TpoDashboardPage.jsx';
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -43,6 +46,9 @@ function GuestOnlyRoute({ children }) {
     if (user.role === 'mentor') {
       return <Navigate to="/mentor" replace />;
     }
+    if (user.role === 'tpo') {
+      return <Navigate to="/tpo" replace />;
+    }
     return <Navigate to={user.selectedSubjectId ? '/dashboard' : '/subjects'} replace />;
   }
   return children;
@@ -53,6 +59,14 @@ function MentorOnlyRoute({ children }) {
   if (loading) return null;
   if (!user) return <Navigate to="/signin" replace />;
   if (user.role !== 'mentor') return <Navigate to="/dashboard" replace />;
+  return children;
+}
+
+function TpoOnlyRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <Navigate to="/signin" replace />;
+  if (user.role !== 'tpo' && user.role !== 'admin') return <Navigate to="/dashboard" replace />;
   return children;
 }
 
@@ -168,6 +182,38 @@ export function App() {
                 <ProtectedRoute>
                   <NotificationsPage />
                 </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/alerts"
+              element={
+                <ProtectedRoute>
+                  <NotificationsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/jobs"
+              element={
+                <ProtectedRoute>
+                  <JobsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/doubt-chat"
+              element={
+                <ProtectedRoute>
+                  <DoubtChatPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/tpo"
+              element={
+                <TpoOnlyRoute>
+                  <TpoDashboardPage />
+                </TpoOnlyRoute>
               }
             />
             <Route

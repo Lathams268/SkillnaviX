@@ -5,3 +5,4 @@ node_modules/
 node_modules
 *.tmp
 skillnavix_backup.sql
+skillnavix_backup*.sql
