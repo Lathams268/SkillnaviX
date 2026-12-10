@@ -16,6 +16,10 @@ import { StudyPlanPage } from './pages/StudyPlanPage.jsx';
 import { ProgressPage } from './pages/ProgressPage.jsx';
 import { NotificationsPage } from './pages/NotificationsPage.jsx';
 import { MentorPage } from './pages/MentorPage.jsx';
+import { InterviewHubPage } from './pages/InterviewHubPage.jsx';
+import { MockInterviewPage } from './pages/MockInterviewPage.jsx';
+import { InterviewFeedbackPage } from './pages/InterviewFeedbackPage.jsx';
+import { FailureReviewPage } from './pages/FailureReviewPage.jsx';
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -172,6 +176,38 @@ export function App() {
                 <MentorOnlyRoute>
                   <MentorPage />
                 </MentorOnlyRoute>
+              }
+            />
+            <Route
+              path="/interviews"
+              element={
+                <ProtectedRoute>
+                  <InterviewHubPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/interviews/failures"
+              element={
+                <ProtectedRoute>
+                  <FailureReviewPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/interviews/:interviewId"
+              element={
+                <ProtectedRoute>
+                  <MockInterviewPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/interviews/:interviewId/feedback"
+              element={
+                <ProtectedRoute>
+                  <InterviewFeedbackPage />
+                </ProtectedRoute>
               }
             />
             <Route path="*" element={<Navigate to="/signin" replace />} />

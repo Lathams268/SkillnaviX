@@ -6,9 +6,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_ENV_PATH = path.resolve(__dirname, '../../../.env');
 const SERVER_ENV_PATH = path.resolve(__dirname, '../../.env');
 
-// Load project root .env first (DATABASE_URL, etc.), then optional server/.env overrides
+// Load project root .env first (DATABASE_URL, LLM_API_KEY, ENCRYPTION_KEY), then optional server/.env
 dotenv.config({ path: ROOT_ENV_PATH });
 dotenv.config({ path: SERVER_ENV_PATH });
+
+const llmApiKey = (process.env.LLM_API_KEY || '').trim();
+const llmProvider = (
+  process.env.LLM_PROVIDER || (llmApiKey.startsWith('AIza') ? 'gemini' : 'openai')
+).toLowerCase();
 
 export const config = {
   port: Number(process.env.PORT || 4000),
@@ -24,5 +29,15 @@ export const config = {
   loginLockoutMinutes: 15,
   aptitudeQuestionCount: 12,
   aptitudeTimeLimitSeconds: 900,
-  aptitudePassPercentage: 70
+  aptitudePassPercentage: 70,
+  // Phase 3 AI Core settings (keys read only on server from root .env)
+  llmApiKey,
+  llmProvider,
+  llmModel:
+    process.env.LLM_MODEL ||
+    (llmProvider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini'),
+  llmBaseUrl: process.env.LLM_BASE_URL || 'https://api.openai.com/v1',
+  encryptionKey: (process.env.ENCRYPTION_KEY || '').trim(),
+  interviewMinAvgScore: Number(process.env.INTERVIEW_MIN_AVG_SCORE || 60),
+  interviewDailyLimit: Number(process.env.INTERVIEW_DAILY_LIMIT || 5)
 };

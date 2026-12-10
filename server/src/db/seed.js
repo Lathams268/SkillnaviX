@@ -7,6 +7,7 @@ import {
   SAMPLE_MENTOR_SEED,
   SAMPLE_STUDENTS_SEED
 } from './seedPhase2Data.js';
+import { COMPANIES_SEED } from './seedPhase3Data.js';
 
 function normalizeAlias(text) {
   return String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -17,6 +18,11 @@ export async function seedDatabase({ reset = false } = {}) {
 
   await withTransaction(async (tx) => {
     if (reset) {
+      await tx.query('DELETE FROM interview_failure_reviews');
+      await tx.query('DELETE FROM mock_interviews');
+      await tx.query('DELETE FROM company_role_skills');
+      await tx.query('DELETE FROM company_roles');
+      await tx.query('DELETE FROM companies');
       await tx.query('DELETE FROM notifications');
       await tx.query('DELETE FROM mentor_students');
       await tx.query('DELETE FROM user_skills');
@@ -398,6 +404,51 @@ export async function seedDatabase({ reset = false } = {}) {
         }
       }
     }
+    // 7. Seed Phase 3 sample companies, roles, and required skill scores (is_sample = TRUE)
+    for (const comp of COMPANIES_SEED) {
+      const compRes = await tx.query(
+        `INSERT INTO companies (slug, name, industry, description, is_sample)
+         VALUES ($1, $2, $3, $4, TRUE)
+         ON CONFLICT (slug) DO UPDATE SET
+           name = EXCLUDED.name,
+           industry = EXCLUDED.industry,
+           description = EXCLUDED.description,
+           is_sample = TRUE
+         RETURNING id`,
+        [comp.slug, comp.name, comp.industry, comp.description]
+      );
+      const companyId = compRes.rows[0].id;
+
+      for (const role of comp.roles) {
+        const targetRoleId = role.targetRoleSlug ? roleIdBySlug.get(role.targetRoleSlug) || null : null;
+        const roleRes = await tx.query(
+          `INSERT INTO company_roles (company_id, target_role_id, slug, title, description, min_avg_score, is_sample)
+           VALUES ($1, $2, $3, $4, $5, $6, TRUE)
+           ON CONFLICT (company_id, slug) DO UPDATE SET
+             target_role_id = EXCLUDED.target_role_id,
+             title = EXCLUDED.title,
+             description = EXCLUDED.description,
+             min_avg_score = EXCLUDED.min_avg_score,
+             is_sample = TRUE
+           RETURNING id`,
+          [companyId, targetRoleId, role.slug, role.title, comp.description, role.minAvgScore ?? 60]
+        );
+        const companyRoleId = roleRes.rows[0].id;
+
+        for (const sk of role.skills) {
+          const skillId = skillIdBySlug.get(sk.skillSlug);
+          if (!skillId) continue;
+          await tx.query(
+            `INSERT INTO company_role_skills (company_role_id, skill_id, required_score, is_sample)
+             VALUES ($1, $2, $3, TRUE)
+             ON CONFLICT (company_role_id, skill_id) DO UPDATE SET
+               required_score = EXCLUDED.required_score,
+               is_sample = TRUE`,
+            [companyRoleId, skillId, sk.requiredScore]
+          );
+        }
+      }
+    }
   });
 }
 
@@ -417,7 +468,9 @@ if (process.argv[1] && process.argv[1].endsWith('seed.js')) {
           (SELECT COUNT(*)::int FROM skill_synonyms) AS skill_synonyms,
           (SELECT COUNT(*)::int FROM target_roles) AS target_roles,
           (SELECT COUNT(*)::int FROM users WHERE is_sample = TRUE) AS sample_users,
-          (SELECT COUNT(*)::int FROM test_attempts WHERE is_sample = TRUE) AS sample_attempts`
+          (SELECT COUNT(*)::int FROM test_attempts WHERE is_sample = TRUE) AS sample_attempts,
+          (SELECT COUNT(*)::int FROM companies WHERE is_sample = TRUE) AS sample_companies,
+          (SELECT COUNT(*)::int FROM company_roles WHERE is_sample = TRUE) AS sample_company_roles`
       );
       console.log('Seed completed:', counts.rows[0]);
       await closeDb();
@@ -426,5 +479,50 @@ if (process.argv[1] && process.argv[1].endsWith('seed.js')) {
       console.error('Seed failed:', err);
       await closeDb();
       process.exit(1);
-    });
+      // 7. Seed Phase 3 sample companies, roles, and required skill scores (is_sample = TRUE)
+    for (const comp of COMPANIES_SEED) {
+      const compRes = await tx.query(
+        `INSERT INTO companies (slug, name, industry, description, is_sample)
+         VALUES ($1, $2, $3, $4, TRUE)
+         ON CONFLICT (slug) DO UPDATE SET
+           name = EXCLUDED.name,
+           industry = EXCLUDED.industry,
+           description = EXCLUDED.description,
+           is_sample = TRUE
+         RETURNING id`,
+        [comp.slug, comp.name, comp.industry, comp.description]
+      );
+      const companyId = compRes.rows[0].id;
+
+      for (const role of comp.roles) {
+        const targetRoleId = role.targetRoleSlug ? roleIdBySlug.get(role.targetRoleSlug) || null : null;
+        const roleRes = await tx.query(
+          `INSERT INTO company_roles (company_id, target_role_id, slug, title, description, min_avg_score, is_sample)
+           VALUES ($1, $2, $3, $4, $5, $6, TRUE)
+           ON CONFLICT (company_id, slug) DO UPDATE SET
+             target_role_id = EXCLUDED.target_role_id,
+             title = EXCLUDED.title,
+             description = EXCLUDED.description,
+             min_avg_score = EXCLUDED.min_avg_score,
+             is_sample = TRUE
+           RETURNING id`,
+          [companyId, targetRoleId, role.slug, role.title, comp.description, role.minAvgScore ?? 60]
+        );
+        const companyRoleId = roleRes.rows[0].id;
+
+        for (const sk of role.skills) {
+          const skillId = skillIdBySlug.get(sk.skillSlug);
+          if (!skillId) continue;
+          await tx.query(
+            `INSERT INTO company_role_skills (company_role_id, skill_id, required_score, is_sample)
+             VALUES ($1, $2, $3, TRUE)
+             ON CONFLICT (company_role_id, skill_id) DO UPDATE SET
+               required_score = EXCLUDED.required_score,
+               is_sample = TRUE`,
+            [companyRoleId, skillId, sk.requiredScore]
+          );
+        }
+      }
+    }
+  });
 }

@@ -9,6 +9,7 @@ import {
   TrendingUp,
   Bell,
   Users,
+  Briefcase,
   LogOut
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -92,6 +93,12 @@ export function Navbar() {
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
                   <Calculator size={16} /> Maths Aptitude
+                </NavLink>
+                <NavLink
+                  to="/interviews"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <Briefcase size={16} /> AI Interview
                 </NavLink>
               </nav>
             )}

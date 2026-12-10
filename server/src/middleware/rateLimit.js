@@ -3,6 +3,7 @@ import rateLimit from 'express-rate-limit';
 export function createRateLimiters(overrides = {}) {
   const loginMax = overrides.loginMax ?? Number(process.env.RATE_LIMIT_LOGIN_MAX || 20);
   const otpMax = overrides.otpMax ?? Number(process.env.RATE_LIMIT_OTP_MAX || 15);
+  const aiMax = overrides.aiMax ?? Number(process.env.RATE_LIMIT_AI_MAX || 20);
   const windowMs = overrides.windowMs ?? 15 * 60 * 1000;
 
   const makeLimiter = (max, code, message) =>
@@ -29,6 +30,11 @@ export function createRateLimiters(overrides = {}) {
       otpMax,
       'OTP_RATE_LIMIT_EXCEEDED',
       'Too many OTP requests. Please wait before requesting or verifying another code.'
+    ),
+    aiLimiter: makeLimiter(
+      aiMax,
+      'AI_RATE_LIMIT_EXCEEDED',
+      'Too many AI requests. Please wait a few minutes before starting or submitting another AI review.'
     )
   };
 }
