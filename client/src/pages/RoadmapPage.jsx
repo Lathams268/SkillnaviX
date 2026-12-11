@@ -1,43 +1,84 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Check, Lock, Play, AlertCircle, Calculator, BookOpen } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  AlertCircle,
+  ArrowRight,
+  BookOpen,
+  Calculator,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Lock,
+  PlayCircle
+} from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { MobileShell } from '../components/MobileShell.jsx';
 
 export function RoadmapPage() {
+  const location = useLocation();
   const navigate = useNavigate();
-  const { setUser } = useAuth();
-  const [tab, setTab] = useState('domain'); // 'domain' | 'core' | 'aptitude'
+  const { user, setUser } = useAuth();
   const [roadmap, setRoadmap] = useState(null);
-  const [coreSubjects, setCoreSubjects] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [switchingCore, setSwitchingCore] = useState(false);
   const [error, setError] = useState('');
+
+  const subjectSlugParam = new URLSearchParams(location.search).get('subject');
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.get('/roadmap'), api.get('/subjects')])
-      .then(([rmData, subjData]) => {
-        if (!active) return;
-        setRoadmap(rmData.roadmap);
-        setCoreSubjects((subjData.subjects || []).filter((s) => s.category === 'core_subject'));
-      })
-      .catch((err) => {
+    setLoading(true);
+    setError('');
+
+    async function loadRoadmap() {
+      try {
+        if (subjectSlugParam) {
+          const subjData = await api.get('/subjects');
+          const matched = (subjData.subjects || []).find((s) => s.slug === subjectSlugParam);
+          if (matched) {
+            const rmData = await api.get(`/roadmap?subjectId=${matched.id}`);
+            if (active) {
+              setRoadmap(rmData.roadmap);
+              if (Number(user?.selectedSubjectId) !== Number(matched.id)) {
+                setUser((prev) => (prev ? { ...prev, selectedSubjectId: matched.id } : prev));
+              }
+            }
+            return;
+          }
+        }
+
+        const rmData = await api.get('/roadmap');
+        if (active) setRoadmap(rmData.roadmap);
+      } catch (err) {
         if (!active) return;
         if (err.code === 'NO_SUBJECT_SELECTED') {
-          navigate('/subjects', { replace: true });
-          return;
+          // Auto-select Python if user has no course picked yet
+          try {
+            const subjData = await api.get('/subjects');
+            const first = (subjData.subjects || []).find((s) => s.slug === 'python') || subjData.subjects?.[0];
+            if (first) {
+              const sel = await api.post('/subjects/select', { subjectId: first.id });
+              if (active) {
+                setUser((prev) => (prev ? { ...prev, selectedSubjectId: first.id } : prev));
+                setRoadmap(sel.roadmap);
+              }
+              return;
+            }
+          } catch {
+            navigate('/subjects', { replace: true });
+            return;
+          }
         }
-        setError(err.message || 'Unable to load roadmap.');
-      })
-      .finally(() => {
+        setError(err.message || 'Unable to load course roadmap.');
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    }
+
+    loadRoadmap();
     return () => {
       active = false;
     };
-  }, [navigate]);
+  }, [subjectSlugParam, user?.selectedSubjectId, navigate, setUser]);
 
   const orderedTopics = useMemo(() => {
     if (!roadmap?.levels) return [];
@@ -54,261 +95,176 @@ export function RoadmapPage() {
     return orderedTopics.find((t) => t.isUnlocked && !t.isPassed) || orderedTopics[0] || null;
   }, [orderedTopics]);
 
-  const currentLevelName = activeTopic?.levelName || roadmap?.levels?.[0]?.name || 'Basic';
-
-  async function handleSelectCoreSubject(subjectId) {
-    setSwitchingCore(true);
-    setError('');
-    try {
-      const res = await api.post('/subjects/select', { subjectId });
-      setUser((prev) => (prev ? { ...prev, selectedSubjectId: subjectId } : prev));
-      setRoadmap(res.roadmap);
-      setTab('domain');
-    } catch (err) {
-      setError(err.message || 'Could not switch subject.');
-    } finally {
-      setSwitchingCore(false);
-    }
+  if (loading) {
+    return (
+      <div className="container">
+        <div className="card">Loading course roadmap...</div>
+      </div>
+    );
   }
 
-  const footerCta =
-    tab === 'domain' && activeTopic ? (
-      <Link to={`/learn/${activeTopic.id}`} className="p1-btn-primary">
-        Take the {activeTopic.topic || activeTopic.title} test · pass mark {activeTopic.passPercentage}%
-      </Link>
-    ) : tab === 'aptitude' && roadmap?.aptitudeGate ? (
-      <Link to="/aptitude" className="p1-btn-primary">
-        {roadmap.aptitudeGate.isUnlocked
-          ? 'Start Maths Aptitude test'
-          : 'View Maths Aptitude requirements'}
-      </Link>
-    ) : null;
+  if (error || !roadmap) {
+    return (
+      <div className="container">
+        <div className="alert alert-error">
+          <AlertCircle size={18} />
+          <span>{error || 'Pick a course from the left sidebar to begin.'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const { subject, progressSummary, levels, aptitudeGate } = roadmap;
 
   return (
-    <MobileShell showMenu footer={footerCta}>
-      {/* 3-tab selector matching PDF Page 5 */}
-      <div className="p1-seg-tabs" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'domain'}
-          className={`p1-seg-tab ${tab === 'domain' ? 'active' : ''}`}
-          onClick={() => setTab('domain')}
-        >
-          Domain
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'core'}
-          className={`p1-seg-tab ${tab === 'core' ? 'active' : ''}`}
-          onClick={() => setTab('core')}
-        >
-          Core subjects
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'aptitude'}
-          className={`p1-seg-tab ${tab === 'aptitude' ? 'active' : ''}`}
-          onClick={() => setTab('aptitude')}
-        >
-          Aptitude
-        </button>
+    <div className="container">
+      {/* Course Hero Header (domain switcher moved cleanly to the left sidebar) */}
+      <div className="card card-elevated" style={{ marginBottom: '1.5rem' }}>
+        <div className="page-header" style={{ marginBottom: '1rem' }}>
+          <div style={{ flex: 1, minWidth: '240px' }}>
+            <span className="badge badge-primary">
+              {subject.category === 'core_subject' ? 'Core Subject Course' : 'Domain Course'} · Basic to Advanced
+            </span>
+            <h1 className="page-title" style={{ marginTop: '0.5rem' }}>
+              {subject.name}
+            </h1>
+            <p className="page-subtitle">{subject.description}</p>
+          </div>
+          {activeTopic && (
+            <Link to={`/learn/${activeTopic.id}`} className="btn btn-primary">
+              <BookOpen size={16} />
+              {progressSummary.passedChapters > 0 ? 'Continue Lesson' : 'Start First Lesson'}
+              <ArrowRight size={15} />
+            </Link>
+          )}
+        </div>
+
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', marginBottom: '0.4rem' }}>
+            <span style={{ fontWeight: 700 }}>
+              Course Progress ({progressSummary.passedChapters} / {progressSummary.totalChapters} chapters passed)
+            </span>
+            <strong style={{ color: 'var(--primary)' }}>{progressSummary.completionPercentage}%</strong>
+          </div>
+          <div className="progress-bar-track">
+            <div
+              className="progress-bar-fill"
+              style={{ width: `${progressSummary.completionPercentage}%` }}
+            />
+          </div>
+        </div>
       </div>
 
-      {error && (
-        <div className="p1-alert p1-alert-error" role="alert">
-          <AlertCircle size={17} style={{ flexShrink: 0, marginTop: '2px' }} />
-          <span>{error}</span>
+      {/* Levels: Basic -> Intermediate -> Advanced */}
+      {orderedTopics.length === 0 ? (
+        <div className="card">
+          <h2 style={{ marginTop: 0, fontSize: '1.15rem' }}>{subject.name} chapters coming soon</h2>
+          <p style={{ color: 'var(--text-muted)', marginBottom: 0 }}>
+            Switch to any other course in the left sidebar to explore its full Basic-to-Advanced lessons and gate tests.
+          </p>
         </div>
-      )}
-
-      {loading ? (
-        <div className="p1-topic-card">Loading your roadmap...</div>
-      ) : !roadmap ? (
-        <div className="p1-topic-card">
-          <p style={{ marginTop: 0 }}>Pick a domain to build your roadmap.</p>
-          <Link to="/subjects" className="p1-btn-primary">
-            Pick your domain
-          </Link>
-        </div>
-      ) : tab === 'domain' ? (
-        <>
-          {/* Progress Summary Card */}
-          <div className="p1-roadmap-summary">
-            <div className="p1-roadmap-summary-row">
-              <span className="p1-roadmap-summary-title">
-                {roadmap.subject.name} · {currentLevelName}
-              </span>
-              <span className="p1-roadmap-summary-count">
-                {roadmap.progressSummary.passedChapters} of {roadmap.progressSummary.totalChapters} topics
+      ) : (
+        levels.map((lvl) => (
+          <section key={lvl.id} className="level-section">
+            <div className="level-header">
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.2rem' }}>
+                  Level {lvl.levelOrder}: {lvl.name}
+                </h2>
+                <p style={{ margin: '0.2rem 0 0', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+                  {lvl.description}
+                </p>
+              </div>
+              <span className="badge badge-muted">
+                {(lvl.chapters || []).filter((c) => c.isPassed).length}/{(lvl.chapters || []).length} Passed
               </span>
             </div>
-            <div className="p1-accent-track">
-              <div
-                className="p1-accent-fill"
-                style={{
-                  width: `${Math.max(
-                    roadmap.progressSummary.completionPercentage,
-                    roadmap.progressSummary.totalChapters > 0 ? 12 : 0
-                  )}%`
-                }}
-              />
-            </div>
-          </div>
 
-          {orderedTopics.length === 0 ? (
-            <div className="p1-topic-card">
-              <strong style={{ display: 'block', marginBottom: '6px' }}>
-                {roadmap.subject.name} chapters coming soon
-              </strong>
-              <p style={{ margin: '0 0 14px', fontSize: '0.88rem', color: '#5C6B73' }}>
-                Full 3-level topics, videos, and gate tests are seeded for Python. Switch to Python
-                anytime to try the complete flow.
-              </p>
-              <Link to="/subjects" className="p1-btn-primary">
-                Change domain
-              </Link>
-            </div>
-          ) : (
-            <div className="p1-timeline">
-              {orderedTopics.map((topic, idx) => {
-                const isLast = idx === orderedTopics.length - 1;
-                const isActive = activeTopic?.id === topic.id && !topic.isPassed;
-                const prevTopicName = idx > 0 ? orderedTopics[idx - 1].topic || orderedTopics[idx - 1].title : '';
-                const videos = Array.isArray(topic.youtubeReferences) ? topic.youtubeReferences : [];
-
+            <div className="chapter-list">
+              {(lvl.chapters || []).map((ch) => {
+                const videos = Array.isArray(ch.youtubeReferences) ? ch.youtubeReferences : [];
                 return (
-                  <div key={topic.id} className="p1-tl-row">
-                    <div className="p1-tl-rail">
-                      <span
-                        className={`p1-tl-node ${
-                          topic.isPassed
-                            ? 'p1-tl-node-passed'
-                            : isActive
-                              ? 'p1-tl-node-active'
-                              : 'p1-tl-node-locked'
-                        }`}
-                      >
-                        {topic.isPassed ? (
-                          <Check size={15} strokeWidth={3} />
-                        ) : isActive ? null : (
-                          <Lock size={13} />
+                  <div
+                    key={ch.id}
+                    className={`chapter-row ${!ch.isUnlocked ? 'locked' : ''}`}
+                  >
+                    <div style={{ flex: 1, minWidth: '240px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '1.02rem' }}>
+                          {ch.chapterOrder}. {ch.title}
+                        </strong>
+                        {ch.isPassed ? (
+                          <span className="badge badge-success">
+                            <CheckCircle2 size={13} /> Passed ({ch.bestScore}%)
+                          </span>
+                        ) : ch.isUnlocked ? (
+                          <span className="badge badge-primary">Unlocked</span>
+                        ) : (
+                          <span className="badge badge-muted">
+                            <Lock size={12} /> Locked
+                          </span>
                         )}
-                      </span>
-                      {!isLast && <span className="p1-tl-line" />}
+                      </div>
+                      <p style={{ margin: '0.35rem 0 0.55rem', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+                        {ch.summary}
+                      </p>
+                      <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                        <span>
+                          <Clock size={13} style={{ verticalAlign: '-2px' }} /> {Math.round((ch.timeLimitSeconds || 600) / 60)} min gate test
+                        </span>
+                        <span>· Pass mark: {ch.passPercentage}%</span>
+                        {videos.length > 0 && (
+                          <a
+                            href={videos[0].url}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                          >
+                            <PlayCircle size={13} /> Video reference <ExternalLink size={11} />
+                          </a>
+                        )}
+                      </div>
                     </div>
 
-                    {topic.isPassed ? (
-                      <Link to={`/learn/${topic.id}`} className="p1-topic-card p1-topic-card-passed">
-                        <strong style={{ fontSize: '0.98rem' }}>{topic.topic || topic.title}</strong>
-                        <span className="p1-topic-pill-passed">Passed {topic.bestScore}%</span>
-                      </Link>
-                    ) : isActive ? (
-                      <div className="p1-topic-card p1-topic-card-active">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                          <strong style={{ fontSize: '1.02rem' }}>{topic.topic || topic.title}</strong>
-                          <span className="p1-topic-pill-active">In progress</span>
-                        </div>
-                        <div style={{ fontSize: '0.86rem', color: '#5C6B73', marginTop: '4px' }}>
-                          Watch, then take the test.
-                        </div>
-
-                        {videos.length > 0 && (
-                          <div className="p1-video-list">
-                            {videos.slice(0, 2).map((vid, vIdx) => (
-                              <a
-                                key={vid.url || vIdx}
-                                href={vid.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="p1-video-row"
-                              >
-                                <span className="p1-video-thumb">
-                                  <Play size={18} fill="#FFFFFF" />
-                                </span>
-                                <div>
-                                  <div className="p1-video-title">{vid.title}</div>
-                                  <div className="p1-video-meta">
-                                    ★ {(4.8 - vIdx * 0.2).toFixed(1)} · ranked {vIdx + 1}
-                                  </div>
-                                </div>
-                              </a>
-                            ))}
-                          </div>
-                        )}
-
-                        <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid #EDF2F0' }}>
-                          <Link
-                            to={`/learn/${topic.id}`}
-                            className="p1-link"
-                            style={{ fontSize: '0.85rem', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                          >
-                            <BookOpen size={14} /> Open study notes &amp; practice test
-                          </Link>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="p1-topic-locked-row">
-                        <span className="p1-topic-locked-name">{topic.topic || topic.title}</span>
-                        <span className="p1-topic-locked-hint">
-                          Pass {prevTopicName} to unlock
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      {ch.isUnlocked ? (
+                        <Link to={`/learn/${ch.id}`} className="btn btn-primary">
+                          <BookOpen size={15} /> {ch.isPassed ? 'Review Lesson' : 'Open Full Lesson'}
+                        </Link>
+                      ) : (
+                        <span className="badge badge-muted" style={{ padding: '0.5rem 0.85rem' }}>
+                          Pass previous chapter (70%+) to unlock
                         </span>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 );
               })}
             </div>
-          )}
-        </>
-      ) : tab === 'core' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          {coreSubjects.map((cs) => (
-            <div key={cs.id} className="p1-topic-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-              <div>
-                <strong style={{ display: 'block', fontSize: '0.98rem' }}>{cs.name}</strong>
-                <span style={{ fontSize: '0.82rem', color: '#5C6B73' }}>{cs.description}</span>
-              </div>
-              <button
-                type="button"
-                className="p1-link"
-                disabled={switchingCore}
-                onClick={() => handleSelectCoreSubject(cs.id)}
-                style={{ whiteSpace: 'nowrap', fontSize: '0.86rem' }}
-              >
-                Open
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="p1-topic-card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
-            <span className="p1-domain-badge" style={{ background: roadmap.aptitudeGate.isUnlocked ? '#E6F4EE' : '#FBF1DC', color: roadmap.aptitudeGate.isUnlocked ? '#2F7A5B' : '#B47A22' }}>
-              <Calculator size={18} />
-            </span>
-            <div>
-              <strong style={{ fontSize: '1.02rem' }}>Engineering Maths Aptitude</strong>
-              <div style={{ fontSize: '0.82rem', color: '#5C6B73' }}>
-                {roadmap.aptitudeGate.isUnlocked
-                  ? 'Unlocked · Ready to take'
-                  : 'Complete all roadmap topics to unlock'}
-              </div>
-            </div>
-          </div>
-          <p style={{ margin: '0 0 10px', fontSize: '0.88rem', color: '#5C6B73' }}>
-            12 timed random engineering maths questions (Linear Algebra, Probability, Calculus &amp;
-            Discrete Maths). Pass mark: 70%.
-          </p>
-          {roadmap.aptitudeGate.attemptsCount > 0 && (
-            <div className="p1-topic-pill-passed" style={{ display: 'inline-block' }}>
-              Best score: {roadmap.aptitudeGate.bestScore}% ({roadmap.aptitudeGate.attemptsCount} attempt(s))
-            </div>
-          )}
-        </div>
+          </section>
+        ))
       )}
-    </MobileShell>
+
+      {/* Aptitude Gate Banner */}
+      {aptitudeGate && (
+        <section className="card" style={{ marginTop: '1.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+            <div>
+              <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '1.08rem' }}>
+                <Calculator size={18} color="#356081" /> Engineering Maths Aptitude
+              </h3>
+              <p style={{ margin: '0.3rem 0 0', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+                {aptitudeGate.isUnlocked
+                  ? 'Unlocked! Practice full aptitude lessons or take the timed Engineering Maths Aptitude test.'
+                  : `Study the Aptitude lessons anytime from the left sidebar, and complete ${subject.name} chapters to unlock the timed Aptitude test.`}
+              </p>
+            </div>
+            <Link to="/aptitude" className="btn btn-secondary">
+              Open Aptitude <ArrowRight size={15} />
+            </Link>
+          </div>
+        </section>
+      )}
+    </div>
   );
 }

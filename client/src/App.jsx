@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { Navbar } from './components/Navbar.jsx';
+import { CourseSidebar } from './components/CourseSidebar.jsx';
 import { SignUpPage } from './pages/SignUpPage.jsx';
 import { OtpPage } from './pages/OtpPage.jsx';
 import { SignInPage } from './pages/SignInPage.jsx';
@@ -97,11 +99,11 @@ function ReviewerOnlyRoute({ children }) {
   return children;
 }
 
-const PHASE1_MOBILE_ROUTES = new Set(['/signup', '/otp', '/signin', '/subjects', '/roadmap']);
+const AUTH_ONLY_ROUTES = new Set(['/signup', '/otp', '/signin']);
 
 function AppFooter() {
   const location = useLocation();
-  if (PHASE1_MOBILE_ROUTES.has(location.pathname)) return null;
+  if (AUTH_ONLY_ROUTES.has(location.pathname)) return null;
   return (
     <footer
       style={{
@@ -132,12 +134,42 @@ function AppFooter() {
   );
 }
 
+function AppShell({ children }) {
+  const { user } = useAuth();
+  const location = useLocation();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const isAuthScreen = AUTH_ONLY_ROUTES.has(location.pathname);
+  const isTestScreen = location.pathname.startsWith('/test/');
+  const showStudentSidebar = Boolean(user && user.role === 'student' && !isAuthScreen && !isTestScreen);
+
+  if (!showStudentSidebar) {
+    return (
+      <div className="app-shell">
+        <Navbar />
+        {children}
+        <AppFooter />
+      </div>
+    );
+  }
+
+  return (
+    <div className="sx-workspace-shell">
+      <CourseSidebar mobileOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      <div className="sx-workspace-main">
+        <Navbar showSidebarToggle onOpenSidebar={() => setSidebarOpen(true)} />
+        <main className="sx-workspace-content">{children}</main>
+        <AppFooter />
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <div className="app-shell">
-          <Navbar />
+        <AppShell>
           <Routes>
             <Route path="/" element={<Navigate to="/signin" replace />} />
             <Route
@@ -377,8 +409,7 @@ export function App() {
             />
             <Route path="*" element={<Navigate to="/signin" replace />} />
           </Routes>
-          <AppFooter />
-        </div>
+        </AppShell>
       </BrowserRouter>
     </AuthProvider>
   );

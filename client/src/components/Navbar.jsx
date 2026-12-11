@@ -1,9 +1,5 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  BookOpen,
-  Compass,
-  Calculator,
-  LayoutDashboard,
   Target,
   ListChecks,
   TrendingUp,
@@ -19,19 +15,20 @@ import {
   Activity,
   MessageCircle,
   ShieldCheck,
-  LogOut
+  LogOut,
+  Menu
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 
-const MOBILE_FIRST_PATHS = new Set(['/signup', '/otp', '/signin', '/subjects', '/roadmap']);
+const AUTH_ONLY_PATHS = new Set(['/signup', '/otp', '/signin']);
 
-export function Navbar() {
+export function Navbar({ onOpenSidebar, showSidebarToggle = false }) {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  // The 5 Phase 1 screens render their own white logo header inside MobileShell (per PDF)
-  if (MOBILE_FIRST_PATHS.has(location.pathname)) {
+  // Guest auth screens render MobileShell with centered logo header
+  if (AUTH_ONLY_PATHS.has(location.pathname)) {
     return null;
   }
 
@@ -50,13 +47,31 @@ export function Navbar() {
           : '/dashboard'
     : '/signin';
 
+  const isStudent = user && user.role === 'student';
+
   return (
-    <header className="navbar">
-      <div className="navbar-inner">
-        <Link to={homePath} className="brand" style={{ textDecoration: 'none' }}>
-          <span className="brand-mark">SX</span>
-          <span>SkillnaviX</span>
-        </Link>
+    <header className={`navbar ${isStudent ? 'navbar-workspace' : ''}`}>
+      <div className={`navbar-inner ${isStudent ? 'navbar-inner-fluid' : ''}`}>
+        <div className="navbar-left-group">
+          {showSidebarToggle && isStudent && (
+            <button
+              type="button"
+              className="sx-mobile-menu-btn"
+              onClick={onOpenSidebar}
+              aria-label="Open course navigation sidebar"
+            >
+              <Menu size={20} />
+            </button>
+          )}
+          <Link
+            to={homePath}
+            className={`brand ${isStudent ? 'brand-mobile-only' : ''}`}
+            style={{ textDecoration: 'none' }}
+          >
+            <span className="brand-mark">SX</span>
+            <span>SkillnaviX</span>
+          </Link>
+        </div>
 
         {user ? (
           <>
@@ -118,96 +133,66 @@ export function Navbar() {
                 </NavLink>
               </nav>
             ) : (
-              <nav className="nav-links">
+              <nav className="nav-links nav-links-compact">
                 <NavLink
-                  to="/dashboard"
+                  to="/study-plan"
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
-                  <LayoutDashboard size={16} /> Dashboard
-                </NavLink>
-                <NavLink
-                  to="/subjects"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <BookOpen size={16} /> Subjects
-                </NavLink>
-                <NavLink
-                  to="/roadmap"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <Compass size={16} /> Roadmap
+                  <ListChecks size={15} /> Study Plan
                 </NavLink>
                 <NavLink
                   to="/skill-gap"
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
-                  <Target size={16} /> Skill Gap
-                </NavLink>
-                <NavLink
-                  to="/study-plan"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <ListChecks size={16} /> Study Plan
+                  <Target size={15} /> Skill Gap
                 </NavLink>
                 <NavLink
                   to="/progress"
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
-                  <TrendingUp size={16} /> Progress
-                </NavLink>
-                <NavLink
-                  to="/notifications"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <Bell size={16} /> Alerts
-                </NavLink>
-                <NavLink
-                  to="/aptitude"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <Calculator size={16} /> Maths Aptitude
+                  <TrendingUp size={15} /> Progress
                 </NavLink>
                 <NavLink
                   to="/interviews"
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
-                  <Briefcase size={16} /> AI Interview
+                  <Briefcase size={15} /> AI Interview
                 </NavLink>
                 <NavLink
                   to="/jobs"
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
-                  <Building2 size={16} /> Jobs
+                  <Building2 size={15} /> Jobs
                 </NavLink>
                 <NavLink
                   to="/doubt-chat"
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
-                  <MessageSquare size={16} /> Doubt Chat
+                  <MessageSquare size={15} /> Doubt Chat
                 </NavLink>
                 <NavLink
                   to="/courses"
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
-                  <GraduationCap size={16} /> Courses
+                  <GraduationCap size={15} /> Courses
                 </NavLink>
                 <NavLink
                   to="/simulator"
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
-                  <Sliders size={16} /> Simulator
+                  <Sliders size={15} /> Simulator
                 </NavLink>
                 <NavLink
                   to="/resume"
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
-                  <FileText size={16} /> Resume
+                  <FileText size={15} /> Resume
                 </NavLink>
                 <NavLink
-                  to="/feedback"
+                  to="/notifications"
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
                 >
-                  <MessageCircle size={16} /> Feedback
+                  <Bell size={15} /> Alerts
                 </NavLink>
               </nav>
             )}
@@ -225,7 +210,7 @@ export function Navbar() {
                         ? ` · AUID ${user.auid}`
                         : ''}
               </span>
-              <button type="button" className="btn btn-secondary" onClick={handleSignOut}>
+              <button type="button" className="btn btn-secondary btn-sm-nav" onClick={handleSignOut}>
                 <LogOut size={15} /> Sign Out
               </button>
             </div>

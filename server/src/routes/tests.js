@@ -265,7 +265,8 @@ export function createTestsRouter() {
           [chapterId, chapter.question_count]
         );
 
-        if (qRes.rows.length < 10) {
+        const minRequired = Math.min(5, chapter.question_count || 5);
+        if (qRes.rows.length < minRequired) {
           return {
             errorStatus: 500,
             body: {

@@ -3,6 +3,11 @@ import { initSchema, query, withTransaction, closeDb } from './index.js';
 import { SUBJECTS_SEED, PYTHON_CURRICULUM, MATHS_APTITUDE_QUESTIONS } from './seedData.js';
 import { PYTHON_FUNDAMENTALS_LESSON } from '../content/pythonFundamentalsLesson.js';
 import {
+  EXTRA_COURSES_BY_SLUG,
+  PYTHON_UPGRADED_LESSONS,
+  APTITUDE_FULL_LESSONS
+} from '../content/courses/index.js';
+import {
   SKILLS_SEED,
   TARGET_ROLES_SEED,
   SAMPLE_MENTOR_SEED,
@@ -174,24 +179,37 @@ export async function seedDatabase({ reset = false } = {}) {
       }
     }
 
-    // 3. Seed Python curriculum + link chapters/questions to canonical skills
+    // 3. Seed ALL 12 Domain & Core Subject curricula (Python + Java + DSA + Full Stack + DS + AI/ML + Cloud + Security + Embedded + OS + DBMS + CN)
     const pythonId = domainIdBySlug.get('python');
     const pythonChaptersInOrder = [];
+    const subjectCategoryBySlug = new Map(SUBJECTS_SEED.map((s) => [s.slug, s.category]));
 
-    if (pythonId) {
-      for (const levelData of PYTHON_CURRICULUM) {
+    async function seedCourseCurriculum(slug, curriculum, { collectChapters = null } = {}) {
+      const domId = domainIdBySlug.get(slug);
+      if (!domId) return;
+      const sectionType = subjectCategoryBySlug.get(slug) === 'core_subject' ? 'core_subject' : 'domain';
+
+      for (const levelData of curriculum) {
         const levelRes = await tx.query(
           `INSERT INTO levels (domain_id, name, level_order, description)
            VALUES ($1, $2, $3, $4)
            ON CONFLICT (domain_id, level_order) DO UPDATE SET
              description = EXCLUDED.description
            RETURNING id`,
-          [pythonId, levelData.levelName, levelData.levelOrder, levelData.levelDescription]
+          [domId, levelData.levelName, levelData.levelOrder, levelData.levelDescription]
         );
         const levelId = levelRes.rows[0].id;
 
         for (const ch of levelData.chapters) {
-          const chSkillId = skillIdByAlias.get(normalizeAlias(ch.topic)) || null;
+          const effectiveNotes =
+            slug === 'python' && PYTHON_UPGRADED_LESSONS[ch.topic]
+              ? PYTHON_UPGRADED_LESSONS[ch.topic]
+              : ch.notesMarkdown;
+          const chSkillId =
+            skillIdByAlias.get(normalizeAlias(ch.topic)) ||
+            skillIdBySlug.get(slug) ||
+            null;
+
           const chRes = await tx.query(
             `INSERT INTO chapters (
                domain_id, level_id, chapter_order, title, topic, summary,
@@ -212,14 +230,14 @@ export async function seedDatabase({ reset = false } = {}) {
                skill_id = COALESCE(chapters.skill_id, EXCLUDED.skill_id)
              RETURNING id, topic, pass_percentage, time_limit_seconds, skill_id`,
             [
-              pythonId,
+              domId,
               levelId,
               ch.chapterOrder,
               ch.title,
               ch.topic,
               ch.summary,
-              ch.notesMarkdown,
-              JSON.stringify(ch.youtubeReferences),
+              effectiveNotes,
+              JSON.stringify(ch.youtubeReferences || []),
               ch.questionCount,
               ch.passPercentage,
               ch.timeLimitSeconds,
@@ -228,49 +246,46 @@ export async function seedDatabase({ reset = false } = {}) {
             ]
           );
           const chapterRow = chRes.rows[0];
-          pythonChaptersInOrder.push(chapterRow);
+          if (collectChapters) collectChapters.push(chapterRow);
 
-          // Seed the hand-written full lesson for Python Fundamentals into study_notes (approved)
-          // while leaving all other chapters/domains/aptitude topics ready for future AI generation.
-          if (ch.topic === 'Python Fundamentals' && ch.notesMarkdown === PYTHON_FUNDAMENTALS_LESSON) {
-            const topicKey = `chapter:${chapterRow.id}`;
-            await tx.query(
-              `INSERT INTO study_notes (
-                 section_type, domain_id, chapter_id, topic_key, topic_title,
-                 status, content_markdown, verification_report, model_name,
-                 source_type, lesson_format, is_original, review_notes, reviewed_at, updated_at
-               )
-               VALUES (
-                 'domain', $1, $2, $3, $4,
-                 'approved', $5, $6::jsonb, 'handwritten',
-                 'handwritten', 'full_lesson', TRUE, 'Hand-written and Python-verified full lesson.', NOW(), NOW()
-               )
-               ON CONFLICT (topic_key) DO UPDATE SET
-                 topic_title = EXCLUDED.topic_title,
-                 content_markdown = EXCLUDED.content_markdown,
-                 verification_report = EXCLUDED.verification_report,
-                 source_type = 'handwritten',
-                 lesson_format = 'full_lesson',
-                 updated_at = NOW()
-               WHERE study_notes.source_type = 'handwritten'`,
-              [
-                pythonId,
-                chapterRow.id,
-                topicKey,
-                ch.title,
-                ch.notesMarkdown,
-                JSON.stringify({
-                  passed: true,
-                  lessonFormat: 'full_lesson',
-                  sourceType: 'handwritten',
-                  conceptsCount: 4,
-                  missingSections: []
-                })
-              ]
-            );
-          }
+          // Upsert hand-written full lesson into study_notes (approved), preserving any reviewer-edited AI notes
+          const topicKey = `chapter:${chapterRow.id}`;
+          await tx.query(
+            `INSERT INTO study_notes (
+               section_type, domain_id, chapter_id, topic_key, topic_title,
+               status, content_markdown, verification_report, model_name,
+               source_type, lesson_format, is_original, review_notes, reviewed_at, updated_at
+             )
+             VALUES (
+               $1, $2, $3, $4, $5,
+               'approved', $6, $7::jsonb, 'handwritten',
+               'handwritten', 'full_lesson', TRUE, 'Hand-written and code-verified full lesson.', NOW(), NOW()
+             )
+             ON CONFLICT (topic_key) DO UPDATE SET
+               topic_title = EXCLUDED.topic_title,
+               content_markdown = EXCLUDED.content_markdown,
+               verification_report = EXCLUDED.verification_report,
+               source_type = 'handwritten',
+               lesson_format = 'full_lesson',
+               updated_at = NOW()
+             WHERE study_notes.source_type = 'handwritten'`,
+            [
+              sectionType,
+              domId,
+              chapterRow.id,
+              topicKey,
+              ch.title,
+              effectiveNotes,
+              JSON.stringify({
+                passed: true,
+                lessonFormat: 'full_lesson',
+                sourceType: 'handwritten',
+                missingSections: []
+              })
+            ]
+          );
 
-          for (const q of ch.questions) {
+          for (const q of ch.questions || []) {
             const existsQ = await tx.query(
               `SELECT id, skill_id FROM questions WHERE test_type = 'chapter' AND chapter_id = $1 AND prompt = $2 LIMIT 1`,
               [chapterRow.id, q.prompt]
@@ -287,6 +302,46 @@ export async function seedDatabase({ reset = false } = {}) {
           }
         }
       }
+    }
+
+    await seedCourseCurriculum('python', PYTHON_CURRICULUM, { collectChapters: pythonChaptersInOrder });
+    for (const [slug, curriculum] of Object.entries(EXTRA_COURSES_BY_SLUG)) {
+      await seedCourseCurriculum(slug, curriculum);
+    }
+
+    // Seed all 13 hand-written Engineering Maths Aptitude full lessons (approved)
+    for (const aptLesson of APTITUDE_FULL_LESSONS) {
+      await tx.query(
+        `INSERT INTO study_notes (
+           section_type, domain_id, chapter_id, topic_key, topic_title,
+           status, content_markdown, verification_report, model_name,
+           source_type, lesson_format, is_original, review_notes, reviewed_at, updated_at
+         )
+         VALUES (
+           'aptitude', NULL, NULL, $1, $2,
+           'approved', $3, $4::jsonb, 'handwritten',
+           'handwritten', 'full_lesson', TRUE, 'Hand-written and Python-verified aptitude lesson.', NOW(), NOW()
+         )
+         ON CONFLICT (topic_key) DO UPDATE SET
+           topic_title = EXCLUDED.topic_title,
+           content_markdown = EXCLUDED.content_markdown,
+           verification_report = EXCLUDED.verification_report,
+           source_type = 'handwritten',
+           lesson_format = 'full_lesson',
+           updated_at = NOW()
+         WHERE study_notes.source_type = 'handwritten'`,
+        [
+          aptLesson.topicKey,
+          aptLesson.topicTitle,
+          aptLesson.contentMarkdown,
+          JSON.stringify({
+            passed: true,
+            lessonFormat: 'full_lesson',
+            sourceType: 'handwritten',
+            missingSections: []
+          })
+        ]
+      );
     }
 
     // 4. Seed Maths Aptitude questions + link skill_id

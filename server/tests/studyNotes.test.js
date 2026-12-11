@@ -145,32 +145,25 @@ describe('SkillnaviX AI Study Notes (Gemini + Verification + Review Gate)', () =
     await closeDb();
   });
 
-  it('discovers all seeded topics across domains/core subjects/aptitude, seeds hand-written Python Fundamentals, and lists sections with no topics yet', async () => {
+  it('discovers all seeded topics across all 8 domains, DSA, 3 core subjects, and 13 aptitude topics with 0 empty sections', async () => {
     const inventory = await getStudyNoteTopicInventory();
 
-    // 6 Python chapters + 13 Engineering Maths Aptitude topics = 19 topics
-    assert.equal(inventory.topics.filter((t) => t.sectionType === 'domain').length, 6);
+    // 8 domains * 6 = 48 domain chapters, 4 core subjects (DSA, OS, DBMS, CN) * 6 = 24 core chapters, 13 aptitude = 85 total
+    assert.equal(inventory.topics.filter((t) => t.sectionType === 'domain').length, 48);
+    assert.equal(inventory.topics.filter((t) => t.sectionType === 'core_subject').length, 24);
     assert.equal(inventory.topics.filter((t) => t.sectionType === 'aptitude').length, 13);
-    assert.equal(inventory.summary.totalTopics, 19);
-    // Chapter 1 (Python Fundamentals) is pre-seeded as hand-written & approved; 18 remain ready for future AI generation
-    assert.equal(inventory.summary.savedNotesCount, 1);
-    assert.equal(inventory.summary.approvedCount, 1);
-    assert.equal(inventory.summary.pendingTopicsCount, 18);
+    assert.equal(inventory.summary.totalTopics, 85);
+    assert.equal(inventory.summary.savedNotesCount, 85);
+    assert.equal(inventory.summary.approvedCount, 85);
+    assert.equal(inventory.summary.pendingTopicsCount, 0);
+    assert.equal(inventory.sectionsWithoutTopics.length, 0);
 
     const pyFundamentals = inventory.topics.find((t) => t.topicName === 'Python Fundamentals');
-    assert.ok(pyFundamentals);
-    assert.equal(pyFundamentals.existingStatus, 'approved');
-    assert.equal(pyFundamentals.sourceType, 'handwritten');
-
-    // 7 unseeded domains + 4 unseeded core subjects = 11 empty sections
-    assert.equal(inventory.sectionsWithoutTopics.length, 11);
-    const emptySlugs = inventory.sectionsWithoutTopics.map((s) => s.slug);
-    assert.ok(emptySlugs.includes('java'));
-    assert.ok(emptySlugs.includes('full-stack'));
-    assert.ok(emptySlugs.includes('dsa'));
-    assert.ok(emptySlugs.includes('os'));
-    assert.ok(emptySlugs.includes('dbms'));
-    assert.ok(emptySlugs.includes('cn'));
+    const javaFundamentals = inventory.topics.find((t) => t.topicName === 'Java Fundamentals');
+    const dsaArrays = inventory.topics.find((t) => t.topicName === 'DSA Arrays & Complexity');
+    assert.ok(pyFundamentals && pyFundamentals.sourceType === 'handwritten');
+    assert.ok(javaFundamentals && javaFundamentals.sourceType === 'handwritten');
+    assert.ok(dsaArrays && dsaArrays.sourceType === 'handwritten');
   });
 
   it('verifies the hand-written Python Fundamentals full lesson (all 10 sections + live Python output match) and catches broken code/output', () => {
@@ -299,14 +292,11 @@ describe('SkillnaviX AI Study Notes (Gemini + Verification + Review Gate)', () =
     process.env.GEMINI_API_KEY = 'test-gemini-secret-key';
 
     const inventory = await getStudyNoteTopicInventory();
-    // Pick the first pending (unseeded) chapter topic (Chapter 2) and first aptitude topic
-    const handwrittenChapterTopic = inventory.topics.find((t) => t.sourceType === 'handwritten');
-    const pendingChapterTopic = inventory.topics.find(
-      (t) => t.sectionType === 'domain' && !t.existingNoteId
-    );
+    const handwrittenChapterTopic = inventory.topics.find((t) => t.topicName === 'Python Fundamentals');
+    const targetChapterTopic = inventory.topics.find((t) => t.topicName === 'Functions & Collections');
     const firstAptitudeTopic = inventory.topics.find((t) => t.sectionType === 'aptitude');
     assert.ok(handwrittenChapterTopic);
-    assert.ok(pendingChapterTopic);
+    assert.ok(targetChapterTopic);
     assert.ok(firstAptitudeTopic);
 
     let fetchCalls = 0;
@@ -330,38 +320,39 @@ describe('SkillnaviX AI Study Notes (Gemini + Verification + Review Gate)', () =
     };
 
     try {
-      // 1. Generate 1 pending chapter note and 1 aptitude note as 'draft'
+      // 1. Resumability: already-saved hand-written topic is skipped without calling Gemini when force=false
+      const runSkip = await generateAllPendingStudyNotes({
+        topicKeyFilter: targetChapterTopic.topicKey,
+        force: false,
+        delayMs: 0,
+        fetchImpl: mockFetch,
+        sleepImpl: async () => {}
+      });
+      assert.equal(runSkip.generatedCount, 0);
+      assert.equal(runSkip.skippedCount, 1);
+      assert.equal(fetchCalls, 0);
+
+      // 2. Generating with force=true creates a 'draft' that is hidden from students until approved
       const run1 = await generateAllPendingStudyNotes({
-        topicKeyFilter: pendingChapterTopic.topicKey,
+        topicKeyFilter: targetChapterTopic.topicKey,
+        force: true,
         delayMs: 0,
         fetchImpl: mockFetch,
         sleepImpl: async () => {}
       });
       assert.equal(run1.generatedCount, 1);
-      assert.equal(run1.skippedCount, 0);
       assert.equal(run1.generatedNotes[0].status, 'draft');
       assert.equal(run1.generatedNotes[0].verificationReport.passed, true);
 
       const runApt = await generateAllPendingStudyNotes({
         topicKeyFilter: firstAptitudeTopic.topicKey,
+        force: true,
         delayMs: 0,
         fetchImpl: mockFetch,
         sleepImpl: async () => {}
       });
       assert.equal(runApt.generatedCount, 1);
       assert.equal(runApt.generatedNotes[0].status, 'draft');
-
-      // 2. Resumability: re-running same topic skips it without calling Gemini again
-      const callsBeforeResume = fetchCalls;
-      const runResume = await generateAllPendingStudyNotes({
-        topicKeyFilter: pendingChapterTopic.topicKey,
-        delayMs: 0,
-        fetchImpl: mockFetch,
-        sleepImpl: async () => {}
-      });
-      assert.equal(runResume.generatedCount, 0);
-      assert.equal(runResume.skippedCount, 1);
-      assert.equal(fetchCalls, callsBeforeResume);
 
       // 3. Sign in as student & TPO
       const stuSignin = await request(app).post('/api/auth/signin').send({
@@ -406,13 +397,13 @@ describe('SkillnaviX AI Study Notes (Gemini + Verification + Review Gate)', () =
 
       // 5. Draft notes MUST NOT be visible to students
       const draftChapterNote = await request(app)
-        .get(`/api/notes/chapter/${pendingChapterTopic.chapterId}`)
+        .get(`/api/notes/chapter/${targetChapterTopic.chapterId}`)
         .set('Authorization', `Bearer ${stuToken}`);
       assert.equal(draftChapterNote.status, 200);
       assert.equal(draftChapterNote.body.note, null);
 
       const draftChapterView = await request(app)
-        .get(`/api/chapters/${pendingChapterTopic.chapterId}`)
+        .get(`/api/chapters/${targetChapterTopic.chapterId}`)
         .set('Authorization', `Bearer ${stuToken}`);
       assert.equal(draftChapterView.status, 200);
       assert.equal(draftChapterView.body.chapter.approvedStudyNote, null);
@@ -421,7 +412,12 @@ describe('SkillnaviX AI Study Notes (Gemini + Verification + Review Gate)', () =
         .get('/api/notes/aptitude')
         .set('Authorization', `Bearer ${stuToken}`);
       assert.equal(draftAptList.status, 200);
-      assert.equal(draftAptList.body.notes.length, 0);
+      // 12 other approved aptitude notes remain visible, while the drafted one is excluded!
+      assert.equal(draftAptList.body.notes.length, 12);
+      assert.equal(
+        draftAptList.body.notes.some((n) => n.topicKey === firstAptitudeTopic.topicKey),
+        false
+      );
 
       // 6. Reviewer inspects draft queue & approves both notes
       const reviewQueue = await request(app)
@@ -429,7 +425,7 @@ describe('SkillnaviX AI Study Notes (Gemini + Verification + Review Gate)', () =
         .set('Authorization', `Bearer ${tpoToken}`);
       assert.equal(reviewQueue.status, 200);
       assert.equal(reviewQueue.body.notes.length, 2);
-      assert.equal(reviewQueue.body.sectionsWithoutTopics.length, 11);
+      assert.equal(reviewQueue.body.sectionsWithoutTopics.length, 0);
 
       const chapterNoteId = run1.generatedNotes[0].id;
       const aptNoteId = runApt.generatedNotes[0].id;
@@ -450,14 +446,14 @@ describe('SkillnaviX AI Study Notes (Gemini + Verification + Review Gate)', () =
 
       // 7. After approval, students immediately see the saved approved notes!
       const approvedChapterNote = await request(app)
-        .get(`/api/notes/chapter/${pendingChapterTopic.chapterId}`)
+        .get(`/api/notes/chapter/${targetChapterTopic.chapterId}`)
         .set('Authorization', `Bearer ${stuToken}`);
       assert.equal(approvedChapterNote.status, 200);
       assert.equal(approvedChapterNote.body.note.id, chapterNoteId);
       assert.equal(approvedChapterNote.body.note.status, 'approved');
 
       const approvedChapterView = await request(app)
-        .get(`/api/chapters/${pendingChapterTopic.chapterId}`)
+        .get(`/api/chapters/${targetChapterTopic.chapterId}`)
         .set('Authorization', `Bearer ${stuToken}`);
       assert.equal(approvedChapterView.status, 200);
       assert.equal(approvedChapterView.body.chapter.approvedStudyNote.id, chapterNoteId);
@@ -467,8 +463,11 @@ describe('SkillnaviX AI Study Notes (Gemini + Verification + Review Gate)', () =
         .get('/api/notes/aptitude')
         .set('Authorization', `Bearer ${stuToken}`);
       assert.equal(approvedAptList.status, 200);
-      assert.equal(approvedAptList.body.notes.length, 1);
-      assert.equal(approvedAptList.body.notes[0].id, aptNoteId);
+      assert.equal(approvedAptList.body.notes.length, 13);
+      assert.equal(
+        approvedAptList.body.notes.some((n) => n.id === aptNoteId),
+        true
+      );
     } finally {
       if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
       else process.env.GEMINI_API_KEY = prevKey;

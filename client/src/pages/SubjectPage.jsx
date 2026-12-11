@@ -1,20 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, AlertCircle, X } from 'lucide-react';
+import { Check, AlertCircle, Compass, Sparkles } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { MobileShell } from '../components/MobileShell.jsx';
-
-const DOMAIN_BADGE_MAP = {
-  python: 'Py',
-  java: 'Jv',
-  'full-stack': 'FS',
-  'data-science': 'DS',
-  'ai-ml': 'AI',
-  cloud: 'Cl',
-  'cyber-security': 'Cy',
-  'embedded-iot': 'IoT'
-};
 
 const QUICK_QUIZ = [
   {
@@ -46,79 +34,31 @@ const QUICK_QUIZ = [
   }
 ];
 
-function getBadgeCode(subj) {
-  if (DOMAIN_BADGE_MAP[subj.slug]) return DOMAIN_BADGE_MAP[subj.slug];
-  return subj.name
-    .split(/[\s/]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0].toUpperCase())
-    .join('');
-}
-
 export function SubjectPage() {
   const navigate = useNavigate();
-  const { user, setUser } = useAuth();
+  const { setUser } = useAuth();
   const [subjects, setSubjects] = useState([]);
-  const [selectedId, setSelectedId] = useState(user?.selectedSubjectId || null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-
-  const [quizOpen, setQuizOpen] = useState(false);
   const [quizAnswers, setQuizAnswers] = useState({});
-  const [quizTopSlugs, setQuizTopSlugs] = useState([]);
+  const [recommended, setRecommended] = useState([]);
+  const [savingId, setSavingId] = useState(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     let active = true;
     api
       .get('/subjects')
       .then((data) => {
-        if (!active) return;
-        const list = data.subjects || [];
-        setSubjects(list);
-        const domainList = list.filter((s) => s.category === 'domain');
-        if (data.selectedSubjectId && domainList.some((d) => d.id === data.selectedSubjectId)) {
-          setSelectedId(data.selectedSubjectId);
-        } else {
-          const python = domainList.find((d) => d.slug === 'python') || domainList[0];
-          if (python) setSelectedId(python.id);
-        }
+        if (active) setSubjects((data.subjects || []).filter((s) => s.category === 'domain'));
       })
       .catch((err) => {
-        if (active) setError(err.message || 'Failed to load domains.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (active) setError(err.message || 'Could not load domains.');
       });
     return () => {
       active = false;
     };
   }, []);
 
-  const domains = useMemo(
-    () => subjects.filter((s) => s.category === 'domain'),
-    [subjects]
-  );
-
-  const selectedDomain = domains.find((d) => d.id === selectedId) || domains[0] || null;
-
-  async function handleContinue() {
-    if (!selectedDomain) return;
-    setError('');
-    setSaving(true);
-    try {
-      await api.post('/subjects/select', { subjectId: selectedDomain.id });
-      setUser((prev) => (prev ? { ...prev, selectedSubjectId: selectedDomain.id } : prev));
-      navigate('/roadmap');
-    } catch (err) {
-      setError(err.message || 'Could not save your domain.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function finishQuiz() {
+  function computeRecommendation() {
     const scores = {};
     Object.values(quizAnswers).forEach((slugs) => {
       (slugs || []).forEach((slug) => {
@@ -128,149 +68,110 @@ export function SubjectPage() {
     const ranked = Object.entries(scores)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 3)
-      .map(([slug]) => slug);
-    setQuizTopSlugs(ranked);
-    const best = domains.find((d) => d.slug === ranked[0]);
-    if (best) setSelectedId(best.id);
-    setQuizOpen(false);
+      .map(([slug]) => subjects.find((s) => s.slug === slug))
+      .filter(Boolean);
+    setRecommended(ranked);
+  }
+
+  async function selectDomain(dom) {
+    setSavingId(dom.id);
+    setError('');
+    try {
+      await api.post('/subjects/select', { subjectId: dom.id });
+      setUser((prev) => (prev ? { ...prev, selectedSubjectId: dom.id } : prev));
+      navigate(`/roadmap?subject=${encodeURIComponent(dom.slug)}`);
+    } catch (err) {
+      setError(err.message || 'Could not select domain.');
+    } finally {
+      setSavingId(null);
+    }
   }
 
   return (
-    <MobileShell
-      step={3}
-      stepLabel="Step 3 of 3 · Choose domain"
-      showMenu
-      footer={
-        <button
-          type="button"
-          className="p1-btn-primary"
-          disabled={saving || !selectedDomain}
-          onClick={handleContinue}
-        >
-          {saving
-            ? 'Building roadmap...'
-            : selectedDomain
-              ? `Continue with ${selectedDomain.name}`
-              : 'Continue'}
-        </button>
-      }
-    >
-      <h1 className="p1-title">Pick your domain</h1>
-      <p className="p1-subtitle">Your roadmap is built from this. You can change it later.</p>
+    <div className="container">
+      <div className="page-header">
+        <div>
+          <span className="badge badge-primary">
+            <Compass size={13} /> Domain Finder
+          </span>
+          <h1 className="page-title" style={{ marginTop: '0.45rem' }}>
+            Find Your Ideal Engineering Track
+          </h1>
+          <p className="page-subtitle">
+            Browse any Domain, DSA, Core Subject, or Aptitude track directly from the left sidebar—or answer 3 quick questions below for a personalized recommendation.
+          </p>
+        </div>
+      </div>
 
       {error && (
-        <div className="p1-alert p1-alert-error" role="alert">
-          <AlertCircle size={17} style={{ flexShrink: 0, marginTop: '2px' }} />
+        <div className="alert alert-error">
+          <AlertCircle size={18} />
           <span>{error}</span>
         </div>
       )}
 
-      {quizTopSlugs.length > 0 && (
-        <div className="p1-alert p1-alert-success">
-          <Check size={17} style={{ flexShrink: 0, marginTop: '2px' }} />
-          <span>
-            Top matches for you:{' '}
-            <strong>
-              {quizTopSlugs
-                .map((slug) => domains.find((d) => d.slug === slug)?.name)
-                .filter(Boolean)
-                .join(', ')}
-            </strong>
-          </span>
-        </div>
-      )}
-
-      {loading ? (
-        <div className="p1-topic-card">Loading domains...</div>
-      ) : (
-        <>
-          <div className="p1-domain-grid">
-            {domains.map((subj) => {
-              const isSelected = selectedDomain?.id === subj.id;
-              return (
+      {recommended.length > 0 && (
+        <div className="card" style={{ marginBottom: '1.25rem', borderColor: 'var(--primary)' }}>
+          <h2 style={{ marginTop: 0, fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+            <Sparkles size={18} color="#356081" /> Recommended Tracks For You
+          </h2>
+          <div className="grid-cards">
+            {recommended.map((dom, idx) => (
+              <div key={dom.id} className="card" style={{ background: 'var(--surface-muted)' }}>
+                <span className="badge badge-success">#{idx + 1} Match</span>
+                <h3 style={{ margin: '0.5rem 0 0.25rem' }}>{dom.name}</h3>
+                <p style={{ margin: '0 0 0.85rem', fontSize: '0.88rem', color: 'var(--text-muted)' }}>
+                  {dom.description}
+                </p>
                 <button
-                  key={subj.id}
                   type="button"
-                  className={`p1-domain-card ${isSelected ? 'selected' : ''}`}
-                  onClick={() => setSelectedId(subj.id)}
+                  className="btn btn-primary"
+                  disabled={savingId === dom.id}
+                  onClick={() => selectDomain(dom)}
                 >
-                  <span className="p1-domain-badge">{getBadgeCode(subj)}</span>
-                  <span className="p1-domain-name">{subj.name}</span>
-                  {isSelected && (
-                    <span className="p1-domain-check" aria-hidden="true">
-                      <Check size={17} strokeWidth={2.6} />
-                    </span>
-                  )}
+                  <Check size={15} /> Start {dom.name}
                 </button>
-              );
-            })}
-          </div>
-
-          <section className="p1-quiz-banner">
-            <h3>Not sure yet?</h3>
-            <p>Answer quick interest questions and get your top 2–3 domains.</p>
-            <button type="button" className="p1-quiz-link" onClick={() => setQuizOpen(true)}>
-              Take the interest quiz
-            </button>
-          </section>
-        </>
-      )}
-
-      {quizOpen && (
-        <div className="p1-drawer-backdrop" onClick={() => setQuizOpen(false)}>
-          <div className="p1-drawer" onClick={(e) => e.stopPropagation()} style={{ padding: '18px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <strong style={{ fontSize: '1.05rem', color: '#1F2D36' }}>Quick Domain Finder</strong>
-              <button type="button" className="p1-icon-btn" onClick={() => setQuizOpen(false)} aria-label="Close quiz">
-                <X size={18} />
-              </button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '60vh', overflowY: 'auto' }}>
-              {QUICK_QUIZ.map((item, idx) => (
-                <div key={idx}>
-                  <div style={{ fontWeight: 700, fontSize: '0.88rem', marginBottom: '6px' }}>
-                    {idx + 1}. {item.q}
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    {item.options.map((opt) => {
-                      const picked = quizAnswers[idx] === opt.slugs;
-                      return (
-                        <button
-                          key={opt.label}
-                          type="button"
-                          onClick={() => setQuizAnswers((prev) => ({ ...prev, [idx]: opt.slugs }))}
-                          style={{
-                            textAlign: 'left',
-                            padding: '9px 11px',
-                            borderRadius: '10px',
-                            border: picked ? '1.5px solid #B47A22' : '1px solid #DCE4E2',
-                            background: picked ? '#FBF1DC' : '#FFFFFF',
-                            fontFamily: 'inherit',
-                            fontSize: '0.84rem',
-                            color: '#1F2D36',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="p1-btn-primary"
-              style={{ marginTop: '14px', height: '48px' }}
-              disabled={Object.keys(quizAnswers).length === 0}
-              onClick={finishQuiz}
-            >
-              See my top domains
-            </button>
+              </div>
+            ))}
           </div>
         </div>
       )}
-    </MobileShell>
+
+      <div className="card">
+        <h2 style={{ marginTop: 0, fontSize: '1.15rem' }}>3-Question Domain Quiz</h2>
+        {QUICK_QUIZ.map((item, qIdx) => (
+          <div key={qIdx} style={{ marginBottom: '1.15rem' }}>
+            <div style={{ fontWeight: 700, marginBottom: '0.5rem' }}>
+              {qIdx + 1}. {item.q}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '0.55rem' }}>
+              {item.options.map((opt) => {
+                const active = quizAnswers[qIdx] === opt.slugs;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    className={`option-label ${active ? 'selected' : ''}`}
+                    style={{ marginBottom: 0, textAlign: 'left', fontFamily: 'inherit', fontSize: '0.9rem' }}
+                    onClick={() => setQuizAnswers((prev) => ({ ...prev, [qIdx]: opt.slugs }))}
+                  >
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={Object.keys(quizAnswers).length < QUICK_QUIZ.length}
+          onClick={computeRecommendation}
+        >
+          Show Recommended Domains
+        </button>
+      </div>
+    </div>
   );
 }

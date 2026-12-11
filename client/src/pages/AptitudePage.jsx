@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Calculator, Lock, Unlock, ShieldAlert, Clock, AlertCircle, BookOpen } from 'lucide-react';
 import { api } from '../api.js';
 import { MarkdownNoteView } from '../components/MarkdownNoteView.jsx';
 
 export function AptitudePage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [roadmap, setRoadmap] = useState(null);
   const [history, setHistory] = useState([]);
   const [aptitudeNotes, setAptitudeNotes] = useState([]);
@@ -15,21 +16,32 @@ export function AptitudePage() {
   const [error, setError] = useState('');
   const [activeAttemptId, setActiveAttemptId] = useState(null);
 
+  const topicSlugParam = new URLSearchParams(location.search).get('topic');
+
   useEffect(() => {
     let active = true;
-    Promise.all([api.get('/roadmap'), api.get('/tests/history'), api.get('/notes/aptitude')])
+    Promise.all([
+      api.get('/roadmap').catch(() => ({ roadmap: null })),
+      api.get('/tests/history').catch(() => ({ attempts: [] })),
+      api.get('/notes/aptitude').catch(() => ({ notes: [] }))
+    ])
       .then(([rmData, histData, notesData]) => {
         if (!active) return;
         setRoadmap(rmData.roadmap);
         setHistory((histData.attempts || []).filter((a) => a.testType === 'aptitude'));
-        setAptitudeNotes(notesData.notes || []);
+        const loadedNotes = notesData.notes || [];
+        setAptitudeNotes(loadedNotes);
+        if (topicSlugParam) {
+          const target = loadedNotes.find(
+            (n) => n.topicKey === `aptitude:${topicSlugParam}`
+          );
+          if (target) setOpenNoteId(target.id);
+        } else if (loadedNotes.length > 0 && !openNoteId) {
+          setOpenNoteId(loadedNotes[0].id);
+        }
       })
       .catch((err) => {
         if (!active) return;
-        if (err.code === 'NO_SUBJECT_SELECTED') {
-          navigate('/subjects', { replace: true });
-          return;
-        }
         setError(err.message || 'Unable to load Maths Aptitude details.');
       })
       .finally(() => {
@@ -38,7 +50,17 @@ export function AptitudePage() {
     return () => {
       active = false;
     };
-  }, [navigate]);
+  }, [navigate, topicSlugParam]);
+
+  useEffect(() => {
+    if (!topicSlugParam || aptitudeNotes.length === 0) return;
+    const target = aptitudeNotes.find((n) => n.topicKey === `aptitude:${topicSlugParam}`);
+    if (target) {
+      setOpenNoteId(target.id);
+      const el = document.getElementById(`aptitude-note-${target.id}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [topicSlugParam, aptitudeNotes]);
 
   async function handleStartAptitude() {
     setError('');
@@ -67,29 +89,20 @@ export function AptitudePage() {
     );
   }
 
-  if (!roadmap) {
-    return (
-      <div className="container">
-        <div className="alert alert-error">{error || 'Select a subject first.'}</div>
-        <Link to="/subjects" className="btn btn-primary">
-          Choose Subject
-        </Link>
-      </div>
-    );
-  }
-
-  const { aptitudeGate, progressSummary, subject } = roadmap;
+  const aptitudeGate = roadmap?.aptitudeGate || { isUnlocked: false };
+  const progressSummary = roadmap?.progressSummary || { passedChapters: 0, totalChapters: 0 };
+  const subject = roadmap?.subject || { name: 'your chosen track' };
 
   return (
     <div className="container">
       <div className="page-header">
         <div>
-          <span className="badge badge-primary">Final Assessment Gate</span>
+          <span className="badge badge-primary">Aptitude Course &amp; Final Assessment Gate</span>
           <h1 className="page-title" style={{ marginTop: '0.45rem' }}>
-            Engineering Maths Aptitude Test
+            Engineering Maths Aptitude
           </h1>
           <p className="page-subtitle">
-            Unlocked after completing Basic, Intermediate, and Advanced chapters in {subject.name}.
+            Study all 13 Engineering Maths Aptitude lessons (formulas, shortcuts &amp; solved problems) anytime. The timed gate test unlocks after completing {subject.name}.
           </p>
         </div>
         <Link to="/roadmap" className="btn btn-secondary">
@@ -181,11 +194,13 @@ export function AptitudePage() {
               return (
                 <div
                   key={note.id}
+                  id={`aptitude-note-${note.id}`}
                   style={{
                     border: '1px solid var(--border)',
                     borderRadius: '10px',
                     padding: '0.85rem 1rem',
-                    background: 'var(--surface-muted)'
+                    background: 'var(--surface-muted)',
+                    scrollMarginTop: '84px'
                   }}
                 >
                   <button
