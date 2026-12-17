@@ -9,6 +9,10 @@ import {
   listStudyNotesForReview,
   reviewStudyNote
 } from '../services/studyNoteService.js';
+import {
+  getTopicYoutubeVideos,
+  SUPPORTED_VIDEO_LANGUAGES
+} from '../services/youtubeService.js';
 
 const idParamSchema = z.coerce.number().int().positive();
 
@@ -46,6 +50,40 @@ export function createNotesRouter({ aiLimiter }) {
     try {
       const notes = await listApprovedAptitudeStudyNotes();
       return res.json({ notes });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Real YouTube Data API v3 videos for any study-note topic (e.g. aptitude topics), cached in PostgreSQL
+  router.get('/videos', requireAuth, async (req, res, next) => {
+    try {
+      const topicKey = String(req.query.topicKey || '').trim().slice(0, 140);
+      const title = String(req.query.title || '').trim().slice(0, 160);
+      const lang = req.query.lang ? String(req.query.lang) : 'en';
+
+      if (!topicKey || !title) {
+        return res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: 'topicKey and title query parameters are required.'
+        });
+      }
+
+      const result = await getTopicYoutubeVideos({
+        topicKey,
+        searchQuery: `engineering maths aptitude ${title}`,
+        language: lang,
+        fallbackVideos: [],
+        minCount: 3,
+        maxResults: 4
+      });
+
+      return res.json({
+        topicKey,
+        title,
+        supportedLanguages: SUPPORTED_VIDEO_LANGUAGES.map(({ code, label }) => ({ code, label })),
+        ...result
+      });
     } catch (err) {
       return next(err);
     }

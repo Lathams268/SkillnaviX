@@ -79,7 +79,7 @@ export function createApp({ rateLimitOverrides, otpOptions } = {}) {
   app.use('/api', limiters.generalLimiter);
   app.use('/api/auth', createAuthRouter(limiters, otpOptions));
   app.use('/api', createSubjectsRouter());
-  app.use('/api/tests', createTestsRouter());
+  app.use('/api/tests', createTestsRouter(limiters));
   app.use('/api', createTrackingRouter());
   app.use('/api/interviews', createInterviewsRouter(limiters));
   app.use('/api/jobs', createJobsRouter());

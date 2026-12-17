@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const pool = require('../db');
-const { sendOtpMail } = require('./mailer');
+const { sendOtp } = require('./mailer');
 
 async function createAndSendOtp(user) {
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
@@ -11,7 +11,8 @@ async function createAndSendOtp(user) {
     "INSERT INTO otp_codes (user_id, code_hash, expires_at) VALUES ($1, $2, NOW() + INTERVAL '10 minutes')",
     [user.id, hash]
   );
-  await sendOtpMail(user.email, code);
+  const target = user.mobile || user.email;
+  await sendOtp(target, code);
 }
 
 module.exports = { createAndSendOtp };

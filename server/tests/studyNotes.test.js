@@ -145,24 +145,31 @@ describe('SkillnaviX AI Study Notes (Gemini + Verification + Review Gate)', () =
     await closeDb();
   });
 
-  it('discovers all seeded topics across all 8 domains, DSA, 3 core subjects, and 13 aptitude topics with 0 empty sections', async () => {
+  it('discovers all seeded topics across all 11 domains/languages, DSA, 3 core subjects, and 13 aptitude topics with 0 empty sections', async () => {
     const inventory = await getStudyNoteTopicInventory();
 
-    // 8 domains * 6 = 48 domain chapters, 4 core subjects (DSA, OS, DBMS, CN) * 6 = 24 core chapters, 13 aptitude = 85 total
-    assert.equal(inventory.topics.filter((t) => t.sectionType === 'domain').length, 48);
+    // 11 domains/languages (Python, Java, C, C++, JS, Full Stack, DS, AI/ML, Cloud, Security, Embedded) * 6 = 66
+    // 4 core subjects (DSA, OS, DBMS, CN) * 6 = 24, 13 aptitude = 103 total
+    assert.equal(inventory.topics.filter((t) => t.sectionType === 'domain').length, 66);
     assert.equal(inventory.topics.filter((t) => t.sectionType === 'core_subject').length, 24);
     assert.equal(inventory.topics.filter((t) => t.sectionType === 'aptitude').length, 13);
-    assert.equal(inventory.summary.totalTopics, 85);
-    assert.equal(inventory.summary.savedNotesCount, 85);
-    assert.equal(inventory.summary.approvedCount, 85);
+    assert.equal(inventory.summary.totalTopics, 103);
+    assert.equal(inventory.summary.savedNotesCount, 103);
+    assert.equal(inventory.summary.approvedCount, 103);
     assert.equal(inventory.summary.pendingTopicsCount, 0);
     assert.equal(inventory.sectionsWithoutTopics.length, 0);
 
     const pyFundamentals = inventory.topics.find((t) => t.topicName === 'Python Fundamentals');
     const javaFundamentals = inventory.topics.find((t) => t.topicName === 'Java Fundamentals');
+    const cFundamentals = inventory.topics.find((t) => t.topicName === 'C Fundamentals');
+    const cppFundamentals = inventory.topics.find((t) => t.topicName === 'C++ Fundamentals');
+    const jsFundamentals = inventory.topics.find((t) => t.topicName === 'JS Fundamentals');
     const dsaArrays = inventory.topics.find((t) => t.topicName === 'DSA Arrays & Complexity');
     assert.ok(pyFundamentals && pyFundamentals.sourceType === 'handwritten');
     assert.ok(javaFundamentals && javaFundamentals.sourceType === 'handwritten');
+    assert.ok(cFundamentals && cFundamentals.sourceType === 'handwritten');
+    assert.ok(cppFundamentals && cppFundamentals.sourceType === 'handwritten');
+    assert.ok(jsFundamentals && jsFundamentals.sourceType === 'handwritten');
     assert.ok(dsaArrays && dsaArrays.sourceType === 'handwritten');
   });
 
@@ -369,6 +376,7 @@ describe('SkillnaviX AI Study Notes (Gemini + Verification + Review Gate)', () =
       assert.equal(handwrittenRes.status, 200);
       assert.equal(handwrittenRes.body.chapter.approvedStudyNote.sourceType, 'handwritten');
       assert.ok(handwrittenRes.body.chapter.notesMarkdown.includes('### Line-by-Line Explanation'));
+      assert.ok(handwrittenRes.body.chapter.notesMarkdown.includes('### Tricks & Shortcuts'));
       assert.ok(handwrittenRes.body.chapter.notesMarkdown.includes('<summary>Show Solution</summary>'));
 
       const tpoSignin = await request(app).post('/api/auth/signin').send({

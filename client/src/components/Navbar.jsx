@@ -1,16 +1,8 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Target,
-  ListChecks,
-  TrendingUp,
-  Bell,
   Users,
-  Briefcase,
-  MessageSquare,
   BarChart3,
   Building2,
-  GraduationCap,
-  Sliders,
   FileText,
   Activity,
   MessageCircle,
@@ -27,7 +19,6 @@ export function Navbar({ onOpenSidebar, showSidebarToggle = false }) {
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Guest auth screens render MobileShell with centered logo header
   if (AUTH_ONLY_PATHS.has(location.pathname)) {
     return null;
   }
@@ -35,6 +26,33 @@ export function Navbar({ onOpenSidebar, showSidebarToggle = false }) {
   async function handleSignOut() {
     await signOut();
     navigate('/signin');
+  }
+
+  const isStudent = user && user.role === 'student';
+
+  // For students, ALL navigation + profile + Sign Out now lives in the Left Sidebar.
+  // Render only a compact mobile top bar (< 960px) with the sidebar menu button & brand.
+  if (isStudent && showSidebarToggle) {
+    return (
+      <header className="navbar navbar-student-mobile-only">
+        <div className="navbar-inner navbar-inner-fluid">
+          <div className="navbar-left-group">
+            <button
+              type="button"
+              className="sx-mobile-menu-btn"
+              onClick={onOpenSidebar}
+              aria-label="Open navigation sidebar"
+            >
+              <Menu size={20} />
+            </button>
+            <Link to="/dashboard" className="brand" style={{ textDecoration: 'none' }}>
+              <span className="brand-mark">SX</span>
+              <span>SkillnaviX</span>
+            </Link>
+          </div>
+        </div>
+      </header>
+    );
   }
 
   const homePath = user
@@ -47,31 +65,13 @@ export function Navbar({ onOpenSidebar, showSidebarToggle = false }) {
           : '/dashboard'
     : '/signin';
 
-  const isStudent = user && user.role === 'student';
-
   return (
-    <header className={`navbar ${isStudent ? 'navbar-workspace' : ''}`}>
-      <div className={`navbar-inner ${isStudent ? 'navbar-inner-fluid' : ''}`}>
-        <div className="navbar-left-group">
-          {showSidebarToggle && isStudent && (
-            <button
-              type="button"
-              className="sx-mobile-menu-btn"
-              onClick={onOpenSidebar}
-              aria-label="Open course navigation sidebar"
-            >
-              <Menu size={20} />
-            </button>
-          )}
-          <Link
-            to={homePath}
-            className={`brand ${isStudent ? 'brand-mobile-only' : ''}`}
-            style={{ textDecoration: 'none' }}
-          >
-            <span className="brand-mark">SX</span>
-            <span>SkillnaviX</span>
-          </Link>
-        </div>
+    <header className="navbar">
+      <div className="navbar-inner">
+        <Link to={homePath} className="brand" style={{ textDecoration: 'none' }}>
+          <span className="brand-mark">SX</span>
+          <span>SkillnaviX</span>
+        </Link>
 
         {user ? (
           <>
@@ -132,70 +132,7 @@ export function Navbar({ onOpenSidebar, showSidebarToggle = false }) {
                   <MessageCircle size={16} /> Feedback
                 </NavLink>
               </nav>
-            ) : (
-              <nav className="nav-links nav-links-compact">
-                <NavLink
-                  to="/study-plan"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <ListChecks size={15} /> Study Plan
-                </NavLink>
-                <NavLink
-                  to="/skill-gap"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <Target size={15} /> Skill Gap
-                </NavLink>
-                <NavLink
-                  to="/progress"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <TrendingUp size={15} /> Progress
-                </NavLink>
-                <NavLink
-                  to="/interviews"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <Briefcase size={15} /> AI Interview
-                </NavLink>
-                <NavLink
-                  to="/jobs"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <Building2 size={15} /> Jobs
-                </NavLink>
-                <NavLink
-                  to="/doubt-chat"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <MessageSquare size={15} /> Doubt Chat
-                </NavLink>
-                <NavLink
-                  to="/courses"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <GraduationCap size={15} /> Courses
-                </NavLink>
-                <NavLink
-                  to="/simulator"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <Sliders size={15} /> Simulator
-                </NavLink>
-                <NavLink
-                  to="/resume"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <FileText size={15} /> Resume
-                </NavLink>
-                <NavLink
-                  to="/notifications"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <Bell size={15} /> Alerts
-                </NavLink>
-              </nav>
-            )}
+            ) : null}
 
             <div className="nav-user">
               <span className="user-pill">
@@ -206,9 +143,7 @@ export function Navbar({ onOpenSidebar, showSidebarToggle = false }) {
                     ? ' · TPO'
                     : user.role === 'company'
                       ? ' · Company'
-                      : user.auid
-                        ? ` · AUID ${user.auid}`
-                        : ''}
+                      : ''}
               </span>
               <button type="button" className="btn btn-secondary btn-sm-nav" onClick={handleSignOut}>
                 <LogOut size={15} /> Sign Out

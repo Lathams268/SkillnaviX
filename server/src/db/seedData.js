@@ -20,6 +20,33 @@ export const SUBJECTS_SEED = [
     isAvailable: true
   },
   {
+    slug: 'c',
+    name: 'C',
+    category: 'domain',
+    description: 'Systems programming, pointers, dynamic memory, structs, bitwise registers, and performance.',
+    icon: 'FileCode2',
+    displayOrder: 3,
+    isAvailable: true
+  },
+  {
+    slug: 'cpp',
+    name: 'C++',
+    category: 'domain',
+    description: 'Modern C++ (RAII, STL, smart pointers, move semantics, templates, and multithreading).',
+    icon: 'FileCode2',
+    displayOrder: 4,
+    isAvailable: true
+  },
+  {
+    slug: 'javascript',
+    name: 'JavaScript',
+    category: 'domain',
+    description: 'Modern ES6+ JavaScript, closures, prototypes, Promises, Event Loop, and defensive patterns.',
+    icon: 'Code2',
+    displayOrder: 5,
+    isAvailable: true
+  },
+  {
     slug: 'full-stack',
     name: 'Full Stack',
     category: 'domain',

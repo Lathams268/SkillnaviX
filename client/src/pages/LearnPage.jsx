@@ -8,10 +8,19 @@ import {
   FileText,
   Clock,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Globe
 } from 'lucide-react';
 import { api } from '../api.js';
 import { MarkdownNoteView } from '../components/MarkdownNoteView.jsx';
+
+const VIDEO_LANGUAGES = [
+  { code: 'en', label: 'English' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'kn', label: 'Kannada' },
+  { code: 'ta', label: 'Tamil' },
+  { code: 'te', label: 'Telugu' }
+];
 
 export function LearnPage() {
   const { chapterId } = useParams();
@@ -21,9 +30,24 @@ export function LearnPage() {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   const [activeAttemptId, setActiveAttemptId] = useState(null);
+  const [videoLang, setVideoLang] = useState(() => {
+    try {
+      return localStorage.getItem('sx_video_lang') || 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const [videoData, setVideoData] = useState({
+    videos: [],
+    loading: true,
+    fromCache: false,
+    notice: null
+  });
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setError('');
     api
       .get(`/chapters/${chapterId}`)
       .then((data) => {
@@ -39,6 +63,50 @@ export function LearnPage() {
       active = false;
     };
   }, [chapterId]);
+
+  useEffect(() => {
+    if (!chapter) return undefined;
+    let active = true;
+    setVideoData((prev) => ({ ...prev, loading: true, notice: null }));
+    api
+      .get(`/chapters/${chapterId}/videos?lang=${encodeURIComponent(videoLang)}`)
+      .then((res) => {
+        if (!active) return;
+        setVideoData({
+          videos: res.videos || [],
+          loading: false,
+          fromCache: Boolean(res.fromCache),
+          notice: res.notice || null
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setVideoData({
+          videos: (chapter.youtubeReferences || []).map((v) => ({
+            title: v.title,
+            channel: v.channel,
+            url: v.url,
+            duration: v.duration,
+            source: 'saved_curated'
+          })),
+          loading: false,
+          fromCache: false,
+          notice: 'Could not refresh YouTube results right now. Showing saved video references.'
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [chapterId, chapter, videoLang]);
+
+  function handleLanguageChange(nextLang) {
+    setVideoLang(nextLang);
+    try {
+      localStorage.setItem('sx_video_lang', nextLang);
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   async function handleStartTest() {
     setError('');
@@ -122,32 +190,95 @@ export function LearnPage() {
         </div>
       )}
 
-      {/* Hand-picked YouTube References */}
+      {/* Real YouTube Data API v3 Videos (Language-Selectable & DB Cached) */}
       <section className="card" style={{ marginBottom: '1.25rem' }}>
-        <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: 0, fontSize: '1.15rem' }}>
-          <PlayCircle size={20} color="#2563eb" /> Hand-Picked YouTube References
-        </h2>
-        <div className="yt-grid">
-          {(chapter.youtubeReferences || []).map((ref, idx) => (
-            <div key={idx} className="yt-card">
-              <div>
-                <span className="badge badge-muted">{ref.duration || 'Video'}</span>
-                <div style={{ fontWeight: 700, marginTop: '0.5rem' }}>{ref.title}</div>
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.86rem', marginTop: '0.2rem' }}>
-                  Channel: {ref.channel}
-                </div>
-              </div>
-              <a
-                href={ref.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn-secondary"
-              >
-                Watch on YouTube <ExternalLink size={15} />
-              </a>
-            </div>
-          ))}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+            marginBottom: '0.85rem'
+          }}
+        >
+          <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0, fontSize: '1.15rem' }}>
+            <PlayCircle size={20} color="#2563eb" /> YouTube Video Lessons
+          </h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <label
+              htmlFor="chapter-video-lang"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.86rem', color: 'var(--text-muted)' }}
+            >
+              <Globe size={15} /> Language:
+            </label>
+            <select
+              id="chapter-video-lang"
+              className="select"
+              style={{ width: 'auto', padding: '0.38rem 0.7rem', fontSize: '0.86rem' }}
+              value={videoLang}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+            >
+              {VIDEO_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+            {videoData.fromCache && !videoData.loading && (
+              <span className="badge badge-muted">Cached</span>
+            )}
+          </div>
         </div>
+
+        {videoData.notice && (
+          <div className="alert alert-warning" style={{ marginBottom: '0.85rem' }}>
+            <AlertCircle size={17} />
+            <span>{videoData.notice}</span>
+          </div>
+        )}
+
+        {videoData.loading ? (
+          <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+            Loading YouTube videos in {VIDEO_LANGUAGES.find((l) => l.code === videoLang)?.label || 'English'}...
+          </p>
+        ) : (
+          <div className="yt-grid">
+            {(videoData.videos.length > 0 ? videoData.videos : chapter.youtubeReferences || []).map((ref, idx) => (
+              <div key={ref.videoId || idx} className="yt-card">
+                <div>
+                  {ref.thumbnailUrl && (
+                    <a href={ref.url} target="_blank" rel="noopener noreferrer" className="yt-thumb-link">
+                      <img
+                        src={ref.thumbnailUrl}
+                        alt={ref.title}
+                        className="yt-thumb"
+                        loading="lazy"
+                      />
+                    </a>
+                  )}
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.45rem' }}>
+                    <span className="badge badge-muted">
+                      {ref.source === 'youtube_api' ? 'YouTube' : ref.duration || 'Saved Video'}
+                    </span>
+                  </div>
+                  <div style={{ fontWeight: 700, marginTop: '0.45rem', fontSize: '0.94rem' }}>{ref.title}</div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.84rem', marginTop: '0.2rem' }}>
+                    Channel: {ref.channel}
+                  </div>
+                </div>
+                <a
+                  href={ref.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary"
+                >
+                  Watch on YouTube <ExternalLink size={15} />
+                </a>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Chapter Notes */}

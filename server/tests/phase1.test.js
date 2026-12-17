@@ -9,7 +9,7 @@ process.env.PGLITE_MEMORY = 'true';
 import { closeDb, query } from '../src/db/index.js';
 import { seedDatabase } from '../src/db/seed.js';
 import { createApp } from '../src/app.js';
-import { isConsoleOtpMode, resetOtpSender, sendOtp, setOtpSender } from '../src/otp.js';
+import { isConsoleOtpMode, resetOtpSender, sendOtp, sendSmsViaTextBee, setOtpSender } from '../src/otp.js';
 
 let app;
 const sentOtps = new Map();
@@ -492,10 +492,9 @@ describe('SkillnaviX Phase 1 MVP API', () => {
     assert.equal(sixth.body.error, 'ATTEMPT_LIMIT_REACHED');
   });
 
-  it('supports OTP_MODE=console in non-production and disables console mode when NODE_ENV is production', async () => {
+  it('never prints OTPs in console logs and delivers mobile OTP via TextBee SMS API', async () => {
     const prevMode = process.env.OTP_MODE;
     const prevEnv = process.env.NODE_ENV;
-    const prevFast2Sms = process.env.FAST2SMS_API_KEY;
     const prevTextBeeKey = process.env.TEXTBEE_API_KEY;
     const prevTextBeeDevice = process.env.TEXTBEE_DEVICE_ID;
     const prevLog = console.log;
@@ -504,17 +503,9 @@ describe('SkillnaviX Phase 1 MVP API', () => {
     resetOtpSender();
     console.log = (...args) => logs.push(args.join(' '));
     try {
+      // Even if OTP_MODE=console is set, console mode stays disabled and OTP is never logged
       process.env.OTP_MODE = 'console';
       process.env.NODE_ENV = 'development';
-      assert.equal(isConsoleOtpMode(), true);
-
-      const res = await sendOtp('9876543210', '654321');
-      assert.equal(res.mode, 'console');
-      assert.ok(logs.some((line) => line.includes('654321') && line.includes('9876543210')));
-
-      // When NODE_ENV is production, console mode MUST be disabled
-      process.env.NODE_ENV = 'production';
-      delete process.env.FAST2SMS_API_KEY;
       delete process.env.TEXTBEE_API_KEY;
       delete process.env.TEXTBEE_DEVICE_ID;
       assert.equal(isConsoleOtpMode(), false);
@@ -523,14 +514,44 @@ describe('SkillnaviX Phase 1 MVP API', () => {
         () => sendOtp('9876543210', '654321'),
         /SMS verification service is not configured/
       );
+      assert.equal(
+        logs.some((line) => line.includes('654321')),
+        false
+      );
+
+      // TextBee SMS sends POST to device send-sms endpoint with x-api-key and +91 recipient
+      process.env.TEXTBEE_API_KEY = 'test-textbee-secret';
+      process.env.TEXTBEE_DEVICE_ID = 'dev-device-123';
+      const calls = [];
+      const res = await sendSmsViaTextBee('9876543210', '654321', {
+        fetchImpl: async (url, init) => {
+          calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+          return { ok: true, status: 200, json: async () => ({ data: { success: true } }) };
+        }
+      });
+
+      assert.equal(res.mode, 'textbee');
+      assert.equal(calls.length, 1);
+      assert.equal(
+        calls[0].url,
+        'https://api.textbee.dev/api/v1/gateway/devices/dev-device-123/send-sms'
+      );
+      assert.equal(calls[0].headers['x-api-key'], 'test-textbee-secret');
+      assert.deepEqual(calls[0].body.recipients, ['+919876543210']);
+      assert.ok(calls[0].body.message.includes('654321'));
+      assert.equal(
+        logs.some((line) => line.includes('654321') || line.includes('test-textbee-secret')),
+        false
+      );
     } finally {
       console.log = prevLog;
       if (prevMode === undefined) delete process.env.OTP_MODE;
       else process.env.OTP_MODE = prevMode;
       process.env.NODE_ENV = prevEnv;
-      if (prevFast2Sms !== undefined) process.env.FAST2SMS_API_KEY = prevFast2Sms;
-      if (prevTextBeeKey !== undefined) process.env.TEXTBEE_API_KEY = prevTextBeeKey;
-      if (prevTextBeeDevice !== undefined) process.env.TEXTBEE_DEVICE_ID = prevTextBeeDevice;
+      if (prevTextBeeKey === undefined) delete process.env.TEXTBEE_API_KEY;
+      else process.env.TEXTBEE_API_KEY = prevTextBeeKey;
+      if (prevTextBeeDevice === undefined) delete process.env.TEXTBEE_DEVICE_ID;
+      else process.env.TEXTBEE_DEVICE_ID = prevTextBeeDevice;
       setOtpSender(async (target, otp) => {
         sentOtps.set(target, otp);
       });

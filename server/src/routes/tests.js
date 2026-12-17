@@ -9,6 +9,7 @@ import {
   ensureSubjectProgressInitialized,
   unlockNextChapterAfterPass
 } from '../services/roadmapService.js';
+import { generateAndSaveAptitudeQuestions } from '../services/aptitudeAiService.js';
 
 export const SECURITY_POLICY = {
   noScreenshotsNotice:
@@ -41,6 +42,13 @@ const proctoringEventSchema = z.object({
 const submitTestSchema = z.object({
   answers: z.record(z.string(), z.number().int().min(0).max(3)).default({}),
   timedOut: z.boolean().optional().default(false)
+});
+
+const aiAptitudeStartSchema = z.object({
+  count: z.coerce.number().int().min(5).max(12).optional().default(6),
+  timeLimitSeconds: z.coerce.number().int().min(300).max(1800).optional().default(600),
+  topics: z.array(z.string().trim().min(2).max(80)).max(8).optional(),
+  subjectId: z.coerce.number().int().positive().optional()
 });
 
 async function expireStaleAttempts(userId, db = { query }) {
@@ -123,8 +131,9 @@ async function buildAttemptResultPayload(attemptRow, db = { query }) {
   };
 }
 
-export function createTestsRouter() {
+export function createTestsRouter({ aiLimiter } = {}) {
   const router = express.Router();
+  const aiRateLimit = aiLimiter || ((_req, _res, next) => next());
 
   // Attempt history (saves every attempt with topic, score, and date)
   router.get('/history', requireAuth, async (req, res, next) => {
@@ -456,6 +465,163 @@ export function createTestsRouter() {
             },
             questions: qRes.rows,
             securityPolicy: SECURITY_POLICY
+          }
+        };
+      });
+
+      if (result.errorStatus) {
+        return res.status(result.errorStatus).json(result.body);
+      }
+      return res.status(201).json(result.body);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Timed AI Aptitude Test: generates & validates questions via Gemini API on the server,
+  // saves them to PostgreSQL, starts a timed attempt, and gracefully falls back to saved questions on API limits.
+  router.post('/aptitude/ai-start', requireAuth, aiRateLimit, async (req, res, next) => {
+    try {
+      const parsed = aiAptitudeStartSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message || 'Invalid AI aptitude test configuration.'
+        });
+      }
+
+      const { count, timeLimitSeconds, topics, subjectId } = parsed.data;
+      const effectiveSubjectId = subjectId || req.user.selectedSubjectId || null;
+
+      await expireStaleAttempts(req.user.id);
+      const existingActive = await getActiveAttempt(req.user.id);
+      if (existingActive) {
+        return res.status(409).json({
+          error: 'ACTIVE_TEST_SESSION_EXISTS',
+          message: 'Only one active test session is allowed at a time. Resume or submit your active test first.',
+          activeAttemptId: existingActive.id,
+          testType: existingActive.test_type,
+          chapterId: existingActive.chapter_id
+        });
+      }
+
+      // Generate and validate original MCQs via Gemini API on the server (saves valid ones into `questions`)
+      const aiGen = await generateAndSaveAptitudeQuestions({
+        topics,
+        count
+      });
+
+      const result = await withTransaction(async (tx) => {
+        await expireStaleAttempts(req.user.id, tx);
+        const active = await getActiveAttempt(req.user.id, tx);
+        if (active) {
+          return {
+            errorStatus: 409,
+            body: {
+              error: 'ACTIVE_TEST_SESSION_EXISTS',
+              message: 'Only one active test session is allowed at a time.',
+              activeAttemptId: active.id,
+              testType: active.test_type,
+              chapterId: active.chapter_id
+            }
+          };
+        }
+
+        const chosenQuestions = [...aiGen.savedQuestions].slice(0, count);
+        const chosenIds = new Set(chosenQuestions.map((q) => q.id));
+
+        if (chosenQuestions.length < count) {
+          const needed = count - chosenQuestions.length;
+          const excludeIds = Array.from(chosenIds);
+          const fallbackRes =
+            excludeIds.length > 0
+              ? await tx.query(
+                  `SELECT id, topic, prompt, options
+                   FROM questions
+                   WHERE test_type = 'aptitude' AND NOT (id = ANY($1::int[]))
+                   ORDER BY RANDOM()
+                   LIMIT $2`,
+                  [excludeIds, needed]
+                )
+              : await tx.query(
+                  `SELECT id, topic, prompt, options
+                   FROM questions
+                   WHERE test_type = 'aptitude'
+                   ORDER BY RANDOM()
+                   LIMIT $1`,
+                  [needed]
+                );
+          for (const row of fallbackRes.rows) {
+            chosenQuestions.push(row);
+          }
+        }
+
+        if (chosenQuestions.length === 0) {
+          return {
+            errorStatus: 500,
+            body: {
+              error: 'INSUFFICIENT_QUESTIONS',
+              message: 'No aptitude questions are available right now.'
+            }
+          };
+        }
+
+        const questionIds = chosenQuestions.map((q) => q.id);
+        const expiresAt = new Date(Date.now() + timeLimitSeconds * 1000);
+        const attemptTopic =
+          topics && topics.length === 1
+            ? `AI Aptitude: ${topics[0]}`
+            : 'AI Engineering Maths Aptitude';
+
+        const attemptRes = await tx.query(
+          `INSERT INTO test_attempts (
+             user_id, test_type, domain_id, chapter_id, topic,
+             question_ids, total_questions, pass_mark, status,
+             time_limit_seconds, expires_at, screenshot_blocking_enabled
+           )
+           VALUES ($1, 'aptitude', $2, NULL, $3, $4::jsonb, $5, $6, 'in_progress', $7, $8, TRUE)
+           RETURNING *`,
+          [
+            req.user.id,
+            effectiveSubjectId,
+            attemptTopic,
+            JSON.stringify(questionIds),
+            chosenQuestions.length,
+            config.aptitudePassPercentage,
+            timeLimitSeconds,
+            expiresAt
+          ]
+        );
+
+        const attempt = attemptRes.rows[0];
+        await tx.query('UPDATE users SET last_activity_at = NOW(), updated_at = NOW() WHERE id = $1', [
+          req.user.id
+        ]);
+
+        return {
+          errorStatus: null,
+          body: {
+            attempt: {
+              id: attempt.id,
+              testType: attempt.test_type,
+              subjectId: attempt.domain_id,
+              topic: attempt.topic,
+              totalQuestions: attempt.total_questions,
+              passMark: attempt.pass_mark,
+              timeLimitSeconds: attempt.time_limit_seconds,
+              startedAt: attempt.started_at,
+              expiresAt: attempt.expires_at,
+              screenshotBlockingEnabled: attempt.screenshot_blocking_enabled
+            },
+            questions: chosenQuestions,
+            securityPolicy: SECURITY_POLICY,
+            aiGeneration: {
+              generatedCount: aiGen.generatedCount,
+              rejectedCount: aiGen.rejectedCount,
+              rateLimited: aiGen.rateLimited,
+              fallbackUsed: aiGen.fallbackUsed || aiGen.generatedCount < chosenQuestions.length,
+              notice: aiGen.notice
+            }
           }
         };
       });

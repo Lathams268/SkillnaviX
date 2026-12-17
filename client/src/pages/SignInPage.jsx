@@ -54,8 +54,32 @@ export function SignInPage() {
       }
     } catch (err) {
       if (err.code === 'ACCOUNT_NOT_VERIFIED') {
-        navigate('/otp', { state: { identifier: cleanedId } });
-        return;
+        try {
+          const otpData = await api.post('/auth/otp/send', {
+            identifier: cleanedId,
+            purpose: 'signup'
+          });
+          navigate('/otp', {
+            state: {
+              identifier: cleanedId,
+              channel: otpData.otp.channel,
+              target: otpData.otp.target,
+              expiresInSeconds: otpData.otp.expiresInSeconds || 300,
+              resendCooldownSeconds: otpData.otp.resendCooldownSeconds || 60
+            }
+          });
+          return;
+        } catch (otpErr) {
+          navigate('/otp', {
+            state: {
+              identifier: cleanedId,
+              channel: cleanedId.includes('@') ? 'email' : 'mobile',
+              target: cleanedId,
+              resendCooldownSeconds: otpErr?.data?.retryAfterSeconds || 0
+            }
+          });
+          return;
+        }
       }
       setError(err.message);
     } finally {

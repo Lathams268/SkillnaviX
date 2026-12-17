@@ -1,14 +1,34 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT_ENV_PATH = path.resolve(__dirname, '../../../.env');
-const SERVER_ENV_PATH = path.resolve(__dirname, '../../.env');
+const ROOT_ENV_PATH = path.resolve(__dirname, '../../.env');
+const SERVER_ENV_PATH = path.resolve(__dirname, '../.env');
+const BACKEND_ENV_PATH = path.resolve(__dirname, '../../backend/.env');
 
-// Load project root .env first (DATABASE_URL, LLM_API_KEY, ENCRYPTION_KEY), then optional server/.env
-dotenv.config({ path: ROOT_ENV_PATH });
-dotenv.config({ path: SERVER_ENV_PATH });
+// Load backend/.env first (primary config for DATABASE_URL, TextBee SMS, OTP_MODE, and API keys),
+// then fall back to server/.env and project root .env for any unset keys.
+// Preserves explicit non-empty process.env overrides (e.g. test env).
+const TEST_SKIP_LIVE_KEYS = new Set([
+  'GEMINI_API_KEY',
+  'YOUTUBE_API_KEY',
+  'LLM_API_KEY',
+  'TEXTBEE_API_KEY'
+]);
+
+for (const envPath of [BACKEND_ENV_PATH, SERVER_ENV_PATH, ROOT_ENV_PATH]) {
+  if (!fs.existsSync(envPath)) continue;
+  const parsed = dotenv.parse(fs.readFileSync(envPath, 'utf8'));
+  for (const [key, value] of Object.entries(parsed)) {
+    if (!value) continue;
+    if (process.env.NODE_ENV === 'test' && TEST_SKIP_LIVE_KEYS.has(key)) continue;
+    if (!process.env[key]) {
+      process.env[key] = value;
+    }
+  }
+}
 
 const llmApiKey = (process.env.LLM_API_KEY || '').trim();
 const llmProvider = (
@@ -57,7 +77,9 @@ export const config = {
   enforceHttps: process.env.ENFORCE_HTTPS === 'true' || process.env.NODE_ENV === 'production',
   serveClient: process.env.SERVE_CLIENT === 'true',
   privacyPolicyVersion: process.env.PRIVACY_POLICY_VERSION || '2026-12-v1',
-  // AI Study Notes (Gemini API — server-only key from server/.env or root .env)
+  // AI Study Notes & AI Aptitude (Gemini API — server-only key from .env)
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
-  geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim()
+  geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+  // YouTube Data API v3 (server-only key from .env)
+  youtubeApiKey: (process.env.YOUTUBE_API_KEY || '').trim()
 };

@@ -11,23 +11,21 @@ function normalizeIndianMobileForSms(contact) {
 }
 
 /**
- * Console mode is allowed ONLY when OTP_MODE=console AND NODE_ENV is NOT production.
+ * Console OTP logging is permanently disabled so OTP codes are never printed to logs.
  */
 export function isConsoleOtpMode() {
-  const mode = String(process.env.OTP_MODE || '').trim().toLowerCase();
-  const env = String(process.env.NODE_ENV || 'development').trim().toLowerCase();
-  return mode === 'console' && env !== 'production';
+  return false;
 }
 
-// TextBee SMS gateway (kept ready for when real SMS is re-enabled)
-export async function sendSmsViaTextBee(mobile, otp) {
+// TextBee SMS gateway (never logs API keys or OTP codes)
+export async function sendSmsViaTextBee(mobile, otp, { fetchImpl = fetch } = {}) {
   const apiKey = (process.env.TEXTBEE_API_KEY || '').trim();
   const deviceId = (process.env.TEXTBEE_DEVICE_ID || '').trim();
   if (!apiKey || !deviceId) {
     throw new Error('SMS verification service is not configured yet.');
   }
 
-  const res = await fetch(
+  const res = await fetchImpl(
     `https://api.textbee.dev/api/v1/gateway/devices/${encodeURIComponent(deviceId)}/send-sms`,
     {
       method: 'POST',
@@ -45,38 +43,11 @@ export async function sendSmsViaTextBee(mobile, otp) {
   if (!res.ok || data.error) {
     throw new Error('SMS could not be sent. Please try again shortly.');
   }
-}
-
-// Fast2SMS gateway (kept as fallback SMS provider)
-async function sendSmsViaFast2Sms(mobile, otp) {
-  const apiKey = (process.env.FAST2SMS_API_KEY || '').trim();
-  if (!apiKey) {
-    throw new Error('SMS verification service is not configured yet.');
-  }
-
-  const res = await fetch('https://www.fast2sms.com/dev/bulkV2', {
-    method: 'POST',
-    headers: {
-      authorization: apiKey,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      route: 'q',
-      numbers: mobile,
-      message: `Your SkillnaviX OTP is ${otp}. It is valid for 5 minutes.`
-    })
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.return) {
-    throw new Error('SMS could not be sent. Please try again shortly.');
-  }
+  return { mode: 'textbee', channel: 'mobile', target: mobile };
 }
 
 async function sendSms(mobile, otp) {
-  if ((process.env.TEXTBEE_API_KEY || '').trim() && (process.env.TEXTBEE_DEVICE_ID || '').trim()) {
-    return sendSmsViaTextBee(mobile, otp);
-  }
-  return sendSmsViaFast2Sms(mobile, otp);
+  return sendSmsViaTextBee(mobile, otp);
 }
 
 async function sendEmail(to, otp) {
@@ -128,15 +99,7 @@ export async function sendOtp(contact, otp) {
     return customSender(target, otp, { channel, rawContact: raw });
   }
 
-  // Development/local console mode: never send SMS/email; print OTP in backend terminal only.
-  // Automatically disabled when NODE_ENV === 'production'.
-  if (isConsoleOtpMode()) {
-    console.log(
-      `\n[SkillnaviX OTP · console mode] ${channel.toUpperCase()} (${target}) => ${otp} (valid for 5 minutes)\n`
-    );
-    return { mode: 'console', channel, target };
-  }
-
+  // Always send via real SMS (TextBee) or Email — never print OTP codes in logs.
   if (isMobile) return sendSms(smsMobile, otp);
   return sendEmail(raw, otp);
 }

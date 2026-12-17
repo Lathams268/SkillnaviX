@@ -264,6 +264,13 @@ export function TestPage() {
         </div>
       )}
 
+      {sessionData?.aiGeneration?.notice && (
+        <div className="alert alert-warning">
+          <AlertTriangle size={18} />
+          <span>{sessionData.aiGeneration.notice}</span>
+        </div>
+      )}
+
       {error && <div className="alert alert-error">{error}</div>}
 
       {/* Top Test Bar */}

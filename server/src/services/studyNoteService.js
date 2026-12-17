@@ -264,7 +264,11 @@ export async function callGeminiForStudyNote(
   topic,
   { fetchImpl = fetch, sleepImpl = defaultSleep, maxRetries = 4, baseBackoffMs = 4000 } = {}
 ) {
-  const apiKey = (process.env.GEMINI_API_KEY || config.geminiApiKey || '').trim();
+  const apiKey = (
+    process.env.NODE_ENV === 'test'
+      ? process.env.GEMINI_API_KEY || ''
+      : process.env.GEMINI_API_KEY || config.geminiApiKey || ''
+  ).trim();
   if (!apiKey) {
     const err = new Error(
       'GEMINI_API_KEY is not configured in server/.env. Set GEMINI_API_KEY on the server before generating notes.'

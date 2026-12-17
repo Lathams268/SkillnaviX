@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   GraduationCap,
   ExternalLink,
@@ -6,11 +7,24 @@ import {
   AlertCircle,
   Award,
   Sparkles,
-  Star
+  Star,
+  Code2,
+  Cpu,
+  BookOpen,
+  Calculator,
+  ArrowRight
 } from 'lucide-react';
 import { api } from '../api.js';
+import { useAuth } from '../context/AuthContext.jsx';
+
+const LANGUAGE_SLUGS = new Set(['python', 'java', 'c', 'cpp', 'javascript']);
 
 export function CoursesPage() {
+  const navigate = useNavigate();
+  const { setUser } = useAuth();
+  const [subjects, setSubjects] = useState([]);
+  const [catalogTab, setCatalogTab] = useState('all');
+  const [openingSlug, setOpeningSlug] = useState('');
   const [data, setData] = useState(null);
   const [skillId, setSkillId] = useState('');
   const [wantsCertificate, setWantsCertificate] = useState(false);
@@ -21,6 +35,39 @@ export function CoursesPage() {
   const [justSuggested, setJustSuggested] = useState([]);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get('/subjects')
+      .then((res) => {
+        if (active) setSubjects(res.subjects || []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const groupedCatalog = useMemo(() => {
+    const languages = subjects.filter((s) => LANGUAGE_SLUGS.has(s.slug));
+    const domains = subjects.filter(
+      (s) => s.category === 'domain' && !LANGUAGE_SLUGS.has(s.slug)
+    );
+    const dsaAndCore = subjects.filter((s) => s.category === 'core_subject');
+    return { languages, domains, dsaAndCore };
+  }, [subjects]);
+
+  async function handleOpenCourse(subj) {
+    setOpeningSlug(subj.slug);
+    try {
+      await api.post('/subjects/select', { subjectId: subj.id }).catch(() => {});
+      setUser((prev) => (prev ? { ...prev, selectedSubjectId: subj.id } : prev));
+    } finally {
+      setOpeningSlug('');
+      navigate(`/roadmap?subject=${subj.slug}`);
+    }
+  }
 
   const loadCourses = useCallback(async () => {
     setError('');
@@ -68,15 +115,170 @@ export function CoursesPage() {
     <div className="container">
       <div className="page-header">
         <div>
-          <span className="badge badge-primary">Phase 5 · Curated Free-First Learning Paths</span>
+          <span className="badge badge-primary">Structured Courses &amp; Curated Free-First Learning</span>
           <h1 className="page-title" style={{ marginTop: '0.45rem' }}>
-            Course Recommendations
+            Courses — Choose Your Language or Domain
           </h1>
           <p className="page-subtitle">
-            Free resources (NPTEL/SWAYAM, freeCodeCamp, YouTube, Coursera Audit) are always ranked first.
-            Paid certificate courses appear only if you opt in for a resume certificate.
+            Start with a full Basic-to-Advanced course in Python, Java, C, C++, JavaScript, any engineering domain, DSA, core subjects, or Aptitude — or browse free-first external courses for your weak skills below.
           </p>
         </div>
+      </div>
+
+      {/* Choose a Language or Domain First */}
+      <section className="card" style={{ marginBottom: '1.5rem' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+            marginBottom: '1rem'
+          }}
+        >
+          <h2 style={{ margin: 0, fontSize: '1.15rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+            <BookOpen size={19} color="#356081" /> Choose a Language, Domain, Core Subject, or Aptitude
+          </h2>
+          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'languages', label: 'Languages (5)' },
+              { id: 'domains', label: 'Domains (6)' },
+              { id: 'core', label: 'DSA & Core (4)' },
+              { id: 'aptitude', label: 'Aptitude' }
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`btn ${catalogTab === tab.id ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '0.4rem 0.75rem', fontSize: '0.84rem' }}
+                onClick={() => setCatalogTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {(catalogTab === 'all' || catalogTab === 'languages') && (
+          <div style={{ marginBottom: '1.1rem' }}>
+            <div className="sx-catalog-heading">
+              <Code2 size={15} /> Programming Languages
+            </div>
+            <div className="sx-course-picker-grid">
+              {groupedCatalog.languages.map((subj) => (
+                <button
+                  key={subj.slug}
+                  type="button"
+                  className="sx-course-pick-card"
+                  disabled={openingSlug === subj.slug}
+                  onClick={() => handleOpenCourse(subj)}
+                >
+                  <div className="sx-course-pick-top">
+                    <strong>{subj.name}</strong>
+                    <span className="badge badge-primary">{subj.chapterCount || 6} Topics</span>
+                  </div>
+                  <p className="sx-course-pick-desc">{subj.description}</p>
+                  <span className="sx-course-pick-cta">
+                    {openingSlug === subj.slug ? 'Opening...' : 'Open Full Course'} <ArrowRight size={14} />
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(catalogTab === 'all' || catalogTab === 'domains') && (
+          <div style={{ marginBottom: '1.1rem' }}>
+            <div className="sx-catalog-heading">
+              <Cpu size={15} /> Engineering Domains
+            </div>
+            <div className="sx-course-picker-grid">
+              {groupedCatalog.domains.map((subj) => (
+                <button
+                  key={subj.slug}
+                  type="button"
+                  className="sx-course-pick-card"
+                  disabled={openingSlug === subj.slug}
+                  onClick={() => handleOpenCourse(subj)}
+                >
+                  <div className="sx-course-pick-top">
+                    <strong>{subj.name}</strong>
+                    <span className="badge badge-primary">{subj.chapterCount || 6} Topics</span>
+                  </div>
+                  <p className="sx-course-pick-desc">{subj.description}</p>
+                  <span className="sx-course-pick-cta">
+                    {openingSlug === subj.slug ? 'Opening...' : 'Open Full Course'} <ArrowRight size={14} />
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(catalogTab === 'all' || catalogTab === 'core') && (
+          <div style={{ marginBottom: '1.1rem' }}>
+            <div className="sx-catalog-heading">
+              <BookOpen size={15} /> DSA &amp; Core CS Subjects
+            </div>
+            <div className="sx-course-picker-grid">
+              {groupedCatalog.dsaAndCore.map((subj) => (
+                <button
+                  key={subj.slug}
+                  type="button"
+                  className="sx-course-pick-card"
+                  disabled={openingSlug === subj.slug}
+                  onClick={() => handleOpenCourse(subj)}
+                >
+                  <div className="sx-course-pick-top">
+                    <strong>{subj.name}</strong>
+                    <span className="badge badge-primary">{subj.chapterCount || 6} Topics</span>
+                  </div>
+                  <p className="sx-course-pick-desc">{subj.description}</p>
+                  <span className="sx-course-pick-cta">
+                    {openingSlug === subj.slug ? 'Opening...' : 'Open Full Course'} <ArrowRight size={14} />
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(catalogTab === 'all' || catalogTab === 'aptitude') && (
+          <div>
+            <div className="sx-catalog-heading">
+              <Calculator size={15} /> Engineering Maths &amp; Aptitude
+            </div>
+            <div className="sx-course-picker-grid">
+              <button
+                type="button"
+                className="sx-course-pick-card"
+                onClick={() => navigate('/aptitude')}
+              >
+                <div className="sx-course-pick-top">
+                  <strong>Engineering Maths Aptitude</strong>
+                  <span className="badge badge-success">13 Topics + AI Test</span>
+                </div>
+                <p className="sx-course-pick-desc">
+                  Linear Algebra, Probability, Calculus, Discrete Maths, Combinatorics, Number Theory, formulas, shortcuts, and timed Gemini AI tests.
+                </p>
+                <span className="sx-course-pick-cta">
+                  Open Aptitude Hub <ArrowRight size={14} />
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <div style={{ marginBottom: '0.85rem' }}>
+        <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.2rem' }}>
+          Recommended External Courses for Your Weak Skills
+        </h2>
+        <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+          Free resources (NPTEL/SWAYAM, freeCodeCamp, YouTube, Coursera Audit) are always ranked first. Paid certificate courses appear only if you opt in.
+        </p>
       </div>
 
       {error && (

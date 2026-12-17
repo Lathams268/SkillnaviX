@@ -7,6 +7,10 @@ import {
   ensureSubjectProgressInitialized
 } from '../services/roadmapService.js';
 import { getApprovedStudyNoteForChapter } from '../services/studyNoteService.js';
+import {
+  getTopicYoutubeVideos,
+  SUPPORTED_VIDEO_LANGUAGES
+} from '../services/youtubeService.js';
 
 const selectSubjectSchema = z.object({
   subjectId: z.coerce.number().int().positive('Invalid subjectId')
@@ -235,6 +239,61 @@ export function createSubjectsRouter() {
             tabSwitchCount: a.tab_switch_count
           }))
         }
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Real YouTube Data API v3 videos for a chapter, in the student's chosen language, cached in PostgreSQL
+  router.get('/chapters/:chapterId/videos', requireAuth, async (req, res, next) => {
+    try {
+      const parsedChapter = idParamSchema.safeParse(req.params.chapterId);
+      if (!parsedChapter.success) {
+        return res.status(404).json({ error: 'CHAPTER_NOT_FOUND', message: 'Chapter not found.' });
+      }
+      const chapterId = parsedChapter.data;
+      const chRes = await query(
+        `SELECT c.id, c.domain_id, c.title, c.topic, c.youtube_references, d.name AS subject_name
+         FROM chapters c
+         JOIN domains d ON d.id = c.domain_id
+         WHERE c.id = $1`,
+        [chapterId]
+      );
+      if (chRes.rows.length === 0) {
+        return res.status(404).json({ error: 'CHAPTER_NOT_FOUND', message: 'Chapter not found.' });
+      }
+
+      const ch = chRes.rows[0];
+      await ensureSubjectProgressInitialized(req.user.id, ch.domain_id);
+
+      const progRes = await query(
+        `SELECT is_unlocked FROM user_chapter_progress WHERE user_id = $1 AND chapter_id = $2`,
+        [req.user.id, chapterId]
+      );
+      if (!progRes.rows[0]?.is_unlocked) {
+        return res.status(403).json({
+          error: 'CHAPTER_LOCKED',
+          message: 'Unlock this chapter first to view topic videos.'
+        });
+      }
+
+      const lang = req.query.lang ? String(req.query.lang) : 'en';
+      const result = await getTopicYoutubeVideos({
+        topicKey: `chapter:${ch.id}`,
+        searchQuery: `${ch.subject_name} ${ch.topic}`,
+        language: lang,
+        fallbackVideos: Array.isArray(ch.youtube_references) ? ch.youtube_references : [],
+        minCount: 3,
+        maxResults: 4
+      });
+
+      return res.json({
+        chapterId: ch.id,
+        topic: ch.topic,
+        subjectName: ch.subject_name,
+        supportedLanguages: SUPPORTED_VIDEO_LANGUAGES.map(({ code, label }) => ({ code, label })),
+        ...result
       });
     } catch (err) {
       return next(err);

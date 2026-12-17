@@ -5,7 +5,8 @@ import { PYTHON_FUNDAMENTALS_LESSON } from '../content/pythonFundamentalsLesson.
 import {
   EXTRA_COURSES_BY_SLUG,
   PYTHON_UPGRADED_LESSONS,
-  APTITUDE_FULL_LESSONS
+  APTITUDE_FULL_LESSONS,
+  attachTricksSection
 } from '../content/courses/index.js';
 import {
   SKILLS_SEED,
@@ -46,6 +47,7 @@ export async function seedDatabase({ reset = false } = {}) {
 
   await withTransaction(async (tx) => {
     if (reset) {
+      await tx.query('DELETE FROM topic_youtube_videos');
       await tx.query('DELETE FROM study_notes');
       await tx.query('DELETE FROM anonymous_usage_events');
       await tx.query('DELETE FROM pilot_feedback');
@@ -201,10 +203,11 @@ export async function seedDatabase({ reset = false } = {}) {
         const levelId = levelRes.rows[0].id;
 
         for (const ch of levelData.chapters) {
-          const effectiveNotes =
+          const baseNotes =
             slug === 'python' && PYTHON_UPGRADED_LESSONS[ch.topic]
               ? PYTHON_UPGRADED_LESSONS[ch.topic]
               : ch.notesMarkdown;
+          const effectiveNotes = attachTricksSection(baseNotes, ch.topic);
           const chSkillId =
             skillIdByAlias.get(normalizeAlias(ch.topic)) ||
             skillIdBySlug.get(slug) ||

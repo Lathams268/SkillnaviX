@@ -98,23 +98,9 @@ function resolveOtpTarget(user, requestedChannel, { purpose = 'signup', identifi
     }
     return { channel: 'mobile', target: user.mobile };
   }
-  // If user supplied an explicit identifier on forgot-password / resend, honour that contact type
-  if (identifier) {
-    if (String(identifier).includes('@') && user.email) {
-      return { channel: 'email', target: user.email };
-    }
-    if (!String(identifier).includes('@') && user.mobile) {
-      return { channel: 'mobile', target: user.mobile };
-    }
-  }
-  // On sign up, prefer real mobile when provided; fall back to email
-  if (purpose === 'signup') {
-    if (user.mobile) return { channel: 'mobile', target: user.mobile };
-    if (user.email) return { channel: 'email', target: user.email };
-  } else {
-    if (user.email) return { channel: 'email', target: user.email };
-    if (user.mobile) return { channel: 'mobile', target: user.mobile };
-  }
+  // Prefer TextBee SMS whenever the account has a mobile number registered; fall back to email
+  if (user.mobile) return { channel: 'mobile', target: user.mobile };
+  if (user.email) return { channel: 'email', target: user.email };
   return { error: 'No contact method available for OTP delivery.' };
 }
 
