@@ -31,13 +31,24 @@ export function getServiceMetrics() {
  * Allows localhost/127.0.0.1 health checks during local testing unless strictly enforced via x-forwarded-proto.
  */
 export function enforceHttpsMiddleware(req, res, next) {
-  const shouldEnforce =
-    process.env.ENFORCE_HTTPS === 'true' ||
-    (config.nodeEnv === 'production' && process.env.ALLOW_HTTP_DEV !== 'true');
-  if (!shouldEnforce) return next();
+  const explicitEnforce = process.env.ENFORCE_HTTPS === 'true';
+  const prodEnforce =
+    process.env.ENFORCE_HTTPS !== 'false' &&
+    (process.env.NODE_ENV === 'production' || config.nodeEnv === 'production') &&
+    process.env.ALLOW_HTTP_DEV !== 'true';
+
+  if (!explicitEnforce && !prodEnforce) return next();
 
   const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
   const isSecure = req.secure || forwardedProto === 'https';
+
+  // Allow direct local loopback testing (e.g. http://localhost:4000 with NODE_ENV=production)
+  // when not behind a reverse proxy and ENFORCE_HTTPS is not explicitly forced.
+  const hostName = String(req.hostname || '').toLowerCase();
+  const isLoopback = hostName === 'localhost' || hostName === '127.0.0.1' || hostName === '::1';
+  if (!explicitEnforce && isLoopback && !forwardedProto) {
+    return next();
+  }
 
   if (!isSecure) {
     if (req.path.startsWith('/api/')) {

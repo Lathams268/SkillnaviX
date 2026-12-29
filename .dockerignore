@@ -1,10 +1,14 @@
 node_modules
 server/node_modules
 client/node_modules
+backend/node_modules
 server/.pglite-data
 .env
-server/.env
-*.sql
+.env.*
+**/.env
+**/.env.*
 *.tmp
 backups
 .git
+.vscode
+client/dist

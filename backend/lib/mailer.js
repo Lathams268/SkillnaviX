@@ -1,9 +1,7 @@
 const nodemailer = require('nodemailer');
 
 function isConsoleOtpMode() {
-  const mode = String(process.env.OTP_MODE || '').trim().toLowerCase();
-  const env = String(process.env.NODE_ENV || 'development').trim().toLowerCase();
-  return mode === 'console' && env !== 'production';
+  return false;
 }
 
 function normalizeIndianMobile(contact) {
@@ -42,13 +40,6 @@ async function sendSmsViaTextBee(mobile, code, { fetchImpl = fetch } = {}) {
 }
 
 async function sendOtpMail(to, code) {
-  // Console mode: never call external email/SMS gateways; print OTP in backend terminal only.
-  // Automatically disabled when NODE_ENV === 'production'.
-  if (isConsoleOtpMode()) {
-    console.log(`\n[SkillnaviX OTP · console mode] EMAIL (${to}) => ${code}\n`);
-    return { mode: 'console', channel: 'email', target: to };
-  }
-
   if (!process.env.SMTP_HOST) {
     throw new Error('Email verification service is not configured yet.');
   }
@@ -77,15 +68,6 @@ async function sendOtp(contact, code, { fetchImpl = fetch } = {}) {
 
   if (!isMobile && !isEmail) {
     throw new Error('Enter a valid mobile number or email');
-  }
-
-  // Console mode: do NOT call TextBee or SMTP; print OTP in backend terminal only.
-  // Automatically disabled when NODE_ENV === 'production'.
-  if (isConsoleOtpMode()) {
-    const channel = isMobile ? 'mobile' : 'email';
-    const target = isMobile ? mobile : raw;
-    console.log(`\n[SkillnaviX OTP · console mode] ${channel.toUpperCase()} (${target}) => ${code}\n`);
-    return { mode: 'console', channel, target };
   }
 
   if (isMobile) {

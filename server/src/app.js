@@ -4,7 +4,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { config } from './config.js';
-import { getDriverName } from './db/index.js';
+import { getDriverName, query } from './db/index.js';
 import { requireAuth, requireRole } from './middleware/auth.js';
 import {
   enforceHttpsMiddleware,
@@ -45,25 +45,41 @@ export function createApp({ rateLimitOverrides, otpOptions } = {}) {
       contentSecurityPolicy: false
     })
   );
-  app.use(
-    cors({
-      origin: config.clientOrigin,
-      credentials: true
-    })
-  );
+  if (config.clientOrigin) {
+    app.use(
+      cors({
+        origin: config.clientOrigin,
+        credentials: true
+      })
+    );
+  }
   app.use(requestLoggerMiddleware);
   app.use(express.json({ limit: '4mb' }));
 
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', async (_req, res) => {
     const metrics = getServiceMetrics();
-    res.json({
-      status: 'ok',
-      service: 'skillnavix-api',
-      phase: 6,
-      dbDriver: getDriverName() || 'uninitialized',
-      uptimeSeconds: metrics.uptimeSeconds,
-      timestamp: new Date().toISOString()
-    });
+    try {
+      await query('SELECT 1');
+      return res.json({
+        status: 'ok',
+        service: 'skillnavix-api',
+        phase: 6,
+        db: 'ok',
+        dbDriver: getDriverName() || 'uninitialized',
+        uptimeSeconds: metrics.uptimeSeconds,
+        timestamp: new Date().toISOString()
+      });
+    } catch {
+      return res.status(503).json({
+        status: 'error',
+        service: 'skillnavix-api',
+        phase: 6,
+        db: 'unreachable',
+        dbDriver: getDriverName() || 'uninitialized',
+        uptimeSeconds: metrics.uptimeSeconds,
+        timestamp: new Date().toISOString()
+      });
+    }
   });
 
   app.get('/api/health/metrics', requireAuth, requireRole('tpo', 'admin'), (_req, res) => {
@@ -92,10 +108,14 @@ export function createApp({ rateLimitOverrides, otpOptions } = {}) {
   app.use('/api/notes', createNotesRouter(limiters));
   app.use('/api', createLaunchRouter(limiters));
 
-  if (config.serveClient) {
-    const clientDist = path.resolve(__dirname, '../../..', 'client', 'dist');
+  const shouldServeClient =
+    config.serveClient ||
+    (process.env.NODE_ENV === 'production' && process.env.SERVE_CLIENT !== 'false');
+
+  if (shouldServeClient) {
+    const clientDist = path.resolve(__dirname, '../../client/dist');
     app.use(express.static(clientDist));
-    app.get(/^(?!\/api\/).*/, (_req, res) => {
+    app.get(/^(?!\/api(?:\/|$)).*/, (_req, res) => {
       res.sendFile(path.join(clientDist, 'index.html'));
     });
   }

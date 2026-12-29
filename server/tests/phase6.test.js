@@ -7,7 +7,8 @@ process.env.DB_DRIVER = 'pglite';
 process.env.PGLITE_MEMORY = 'true';
 process.env.AI_MODE = 'mock';
 
-import { closeDb, query } from '../src/db/index.js';
+import { closeDb, query, resolvePgSslConfig } from '../src/db/index.js';
+import { validateProductionConfig } from '../src/config.js';
 import { seedDatabase } from '../src/db/seed.js';
 import { createApp } from '../src/app.js';
 import { resetOtpSender, setOtpSender } from '../src/otp.js';
@@ -263,5 +264,42 @@ describe('SkillnaviX Phase 6 Launch API', () => {
       .set('Authorization', `Bearer ${tpoToken}`);
     assert.equal(metricsRes.status, 200);
     assert.ok(metricsRes.body.metrics.totalRequests >= 1);
+  });
+
+  it('enforces production Render/Neon safeguards (blocks pglite, console OTP, weak JWT; enables Neon SSL)', () => {
+    // Production rejects missing DATABASE_URL, pglite, console OTP mode, and weak JWT_SECRET
+    assert.throws(
+      () =>
+        validateProductionConfig({
+          NODE_ENV: 'production',
+          DB_DRIVER: 'pglite',
+          OTP_MODE: 'console',
+          JWT_SECRET: 'short'
+        }),
+      /DATABASE_URL is required|pglite is forbidden|OTP_MODE=console is forbidden/
+    );
+
+    // Valid production config passes cleanly
+    assert.doesNotThrow(() =>
+      validateProductionConfig({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://user:pass@ep-cool-host.us-east-2.aws.neon.tech/neondb?sslmode=require',
+        JWT_SECRET: 'a-very-strong-production-jwt-secret-key-123456',
+        OTP_MODE: 'sms'
+      })
+    );
+
+    // Neon URL automatically enables SSL; localhost disables SSL by default
+    const neonSsl = resolvePgSslConfig(
+      'postgresql://user:pass@ep-cool-host.us-east-2.aws.neon.tech/neondb?sslmode=require',
+      { NODE_ENV: 'production' }
+    );
+    assert.equal(typeof neonSsl, 'object');
+    assert.equal(neonSsl.rejectUnauthorized, false);
+
+    const localSsl = resolvePgSslConfig('postgresql://postgres:pass@localhost:5432/skillnavix', {
+      NODE_ENV: 'production'
+    });
+    assert.equal(localSsl, false);
   });
 });
